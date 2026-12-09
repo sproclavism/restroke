@@ -11,7 +11,7 @@ use tokio::sync::{mpsc, oneshot, watch};
 use crate::actions::Injector;
 use crate::config::{self, Config};
 use crate::devices::{DeviceEvent, DeviceManager};
-use crate::ipc::{self, Request, Response};
+use crate::ipc::{self, Candidate, Reply, Request, Response, StrokeReport};
 use crate::scopes::Window;
 use crate::stroke::Stroke;
 use crate::trail::{Trail, TrailEnd};
@@ -27,6 +27,8 @@ struct Daemon {
     devices: BTreeMap<PathBuf, String>,
     recorder: Option<oneshot::Sender<Response>>,
     window: watch::Receiver<Window>,
+    /// `restroke test` connections, and whether they want a dry run.
+    watchers: Vec<(mpsc::UnboundedSender<Response>, bool)>,
 }
 
 pub async fn run(config_path: &Path, exit_after: Option<Duration>) -> Result<()> {
@@ -68,6 +70,7 @@ pub async fn run(config_path: &Path, exit_after: Option<Duration>) -> Result<()>
         devices: BTreeMap::new(),
         recorder: None,
         window: window_rx.clone(),
+        watchers: Vec::new(),
     };
     d.apply_policy();
 
@@ -139,6 +142,8 @@ impl Daemon {
             DeviceEvent::Cancelled { name } => {
                 vlog!("{name}: gesture cancelled");
                 self.trail.end(TrailEnd::Cancelled);
+                let report = self.report_base(&name, "cancelled");
+                self.publish(report);
             }
             DeviceEvent::Stroke { name, points } => self.on_stroke(&name, &points).await,
         }
@@ -150,6 +155,8 @@ impl Daemon {
         else {
             vlog!("{device}: stroke too short");
             self.trail.end(TrailEnd::Cancelled);
+            let report = self.report_base(device, "too short");
+            self.publish(report);
             return;
         };
 
@@ -176,6 +183,8 @@ impl Daemon {
                 self.trail.end(TrailEnd::Cancelled);
             } else {
                 self.trail.end(TrailEnd::Matched);
+                let report = self.report_base(device, "recorded");
+                self.publish(report);
             }
             return;
         }
@@ -191,12 +200,31 @@ impl Daemon {
                 .collect();
             vlog!("stroke in {} [{}]: {}", window.class, self.config.scopes.describe(&chain), top.join(", "));
         }
+        self.watchers.retain(|(tx, _)| !tx.is_closed());
+        let dry_run = self.watchers.iter().any(|(_, dry)| *dry);
+        let mut report = self.report_base(device, "");
+        report.candidates = ranked
+            .iter()
+            .take(5)
+            .map(|r| Candidate {
+                name: r.gesture.name.clone(),
+                place: r.gesture.scope.map_or("global".into(), |s| self.config.scopes.name(s).to_string()),
+                score: r.score,
+                action: r.action.describe(),
+            })
+            .collect();
         match config::pick(&ranked, self.config.min_score) {
             Some(best) => {
                 self.trail.end(TrailEnd::Matched);
-                log!("{} ({:.2})", best.gesture.name, best.score);
-                if let Err(e) = self.injector.run(best.action) {
-                    log!("action of {} failed: {e}", best.gesture.name);
+                report.matched = Some(best.gesture.name.clone());
+                if dry_run {
+                    log!("{} ({:.2}) - not run, `restroke test` is active", best.gesture.name, best.score);
+                } else {
+                    log!("{} ({:.2})", best.gesture.name, best.score);
+                    report.ran = true;
+                    if let Err(e) = self.injector.run(best.action) {
+                        log!("action of {} failed: {e}", best.gesture.name);
+                    }
                 }
             }
             None => {
@@ -204,10 +232,46 @@ impl Daemon {
                 vlog!("no gesture matched");
             }
         }
+        self.publish(report);
     }
 
-    fn on_request(&mut self, req: Request, reply: oneshot::Sender<Response>) {
+    /// A report with the window context filled in.
+    fn report_base(&self, device: &str, note: &str) -> StrokeReport {
+        let window = self.window.borrow().clone();
+        let chain = self.config.scopes.chain(&window);
+        StrokeReport {
+            device: device.to_string(),
+            applies: self.config.scopes.describe(&chain),
+            gestures_enabled: self.config.scopes.policy(&chain).enabled,
+            window_class: window.class,
+            window_title: window.title,
+            min_score: self.config.min_score,
+            note: note.to_string(),
+            ..Default::default()
+        }
+    }
+
+    /// Sends a stroke report to every `restroke test`.
+    fn publish(&mut self, report: StrokeReport) {
+        self.watchers.retain(|(tx, _)| {
+            tx.send(Response { report: Some(report.clone()), ..Default::default() }).is_ok()
+        });
+    }
+
+    fn on_request(&mut self, req: Request, reply: Reply) {
+        let reply = match (req, reply) {
+            (Request::Watch { dry_run }, Reply::Stream(tx)) => {
+                let what = if dry_run { "actions are not run while it's active" } else { "actions run as usual" };
+                let _ = tx.send(Response::message(format!("watching strokes; {what}")));
+                self.watchers.push((tx, dry_run));
+                return;
+            }
+            (req, Reply::Once(reply)) => (req, reply),
+            (_, Reply::Stream(_)) => return,
+        };
+        let (req, reply) = reply;
         let resp = match req {
+            Request::Watch { .. } => Response::error("watching needs a streaming connection"),
             Request::Record => {
                 if let Some(old) = self.recorder.replace(reply) {
                     let _ = old.send(Response::error("another recording was started"));

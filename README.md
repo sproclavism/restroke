@@ -105,6 +105,18 @@ variants of shapes you draw inconsistently.
 If there's no group or app with that name yet, an app is created that matches
 windows of that class (`hyprctl activewindow` shows the class).
 
+To see how your drawing is recognised, run `restroke test`: every stroke is
+shown with the window it was drawn over, the groups/apps that apply there,
+and the best-matching gestures with their scores. While it runs, actions are
+not executed (`--run-actions` runs them anyway), so you can try anything:
+
+```text
+zen "Cats - YouTube"  →  YouTube › Video sites › Browsers › global
+  ✔ 0.91  Next  [global]  key: shift+n
+    0.43  Reload  [Browsers]  key: f5
+  (not run: test mode)
+```
+
 Other commands: `restroke list` (gestures per group/app), `restroke status`
 (also shows the window under the pointer and which groups/apps apply to it),
 `restroke reload` (after editing the config by hand; `SIGHUP` works too).
@@ -382,7 +394,7 @@ touchpad stays in sync after gestures. `trail_test.py` checks the trail with
 screenshots: it appears at the cursor on the right monitor, grows, turns
 green/red, lets clicks through and disappears. `targeting_test.py` opens two
 windows and checks overrides, group gestures, `gestures = false` and per-app
-gesture buttons. They need the udev rules above and
+gesture buttons. `testmode_test.py` checks `restroke test`. They need the udev rules above and
 a Hyprland session, and the mouse must not be moved while they run.
 
 `tests/reference/` contains easystroke's original `stroke.c` and the scripts

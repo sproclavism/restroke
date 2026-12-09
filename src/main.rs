@@ -96,6 +96,12 @@ enum Command {
         #[command(flatten)]
         config: ConfigArg,
     },
+    /// Show every stroke you draw with its best matches and scores. Actions
+    /// are not run while this is active, unless --run-actions is given.
+    Test {
+        #[arg(long)]
+        run_actions: bool,
+    },
     /// Make the running daemon reload its config.
     Reload,
     /// Show the running daemon's state.
@@ -124,6 +130,7 @@ async fn real_main() -> Result<()> {
             let reload = config.config.is_none();
             import(&export, dry_run, &config.path(), reload).await
         }
+        Command::Test { run_actions } => test(run_actions).await,
         Command::Reload => {
             let r = ipc::call(&Request::Reload, Duration::from_secs(5)).await?;
             println!("{}", r.message.unwrap_or_default());
@@ -235,6 +242,56 @@ async fn import(export: &std::path::Path, dry_run: bool, path: &std::path::Path,
         }
     }
     Ok(())
+}
+
+async fn test(run_actions: bool) -> Result<()> {
+    use tokio::io::AsyncBufReadExt;
+
+    let (mut reader, _keep_open) = ipc::watch(!run_actions).await?;
+    let mut line = String::new();
+    loop {
+        line.clear();
+        if reader.read_line(&mut line).await? == 0 {
+            bail!("the daemon stopped");
+        }
+        let resp: ipc::Response = serde_json::from_str(&line).context("bad message from daemon")?;
+        if let Some(e) = resp.error {
+            bail!(e);
+        }
+        if let Some(m) = resp.message {
+            println!("{m}. Draw gestures; Ctrl-C to stop.\n");
+        }
+        if let Some(r) = resp.report {
+            print_report(&r);
+        }
+    }
+}
+
+fn print_report(r: &ipc::StrokeReport) {
+    let mut title: String = r.window_title.chars().take(60).collect();
+    if r.window_title.chars().count() > 60 {
+        title.push('…');
+    }
+    let window = if r.window_class.is_empty() { "(no window info)".to_string() } else { r.window_class.clone() };
+    println!("{window} \"{title}\"  →  {}", r.applies);
+    match r.note.as_str() {
+        "cancelled" => println!("  cancelled (another button was pressed while drawing)"),
+        "too short" => println!("  too short to be a gesture"),
+        "recorded" => println!("  recorded by `restroke record`"),
+        _ => {
+            for (i, c) in r.candidates.iter().enumerate() {
+                let mark = if i == 0 && r.matched.as_deref() == Some(c.name.as_str()) { "✔" } else { " " };
+                println!("  {mark} {:.2}  {}  [{}]  {}", c.score, c.name, c.place, c.action);
+            }
+            match &r.matched {
+                None if r.candidates.is_empty() => println!("  no gestures apply here"),
+                None => println!("  no match (needs a score above {:.2})", r.min_score),
+                Some(_) if !r.ran => println!("  (not run: test mode)"),
+                Some(_) => {}
+            }
+        }
+    }
+    println!();
 }
 
 fn list(path: &std::path::Path) -> Result<()> {
