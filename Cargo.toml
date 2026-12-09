@@ -19,3 +19,4 @@ toml = "1"
 toml_edit = "0.25"
 wayland-client = { version = "0.31", default-features = false }
 wayland-protocols = { version = "0.32", features = ["client"] }
+xkbcommon = "0.9"

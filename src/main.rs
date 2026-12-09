@@ -85,6 +85,17 @@ enum Command {
         #[command(flatten)]
         config: ConfigArg,
     },
+    /// Import gestures from easystroke (via tools/easystroke-export JSON).
+    /// They are added to the config, after a backup of it.
+    ImportEasystroke {
+        /// Output of `easystroke-export`
+        export: PathBuf,
+        /// Only show what would be added
+        #[arg(long)]
+        dry_run: bool,
+        #[command(flatten)]
+        config: ConfigArg,
+    },
     /// Make the running daemon reload its config.
     Reload,
     /// Show the running daemon's state.
@@ -108,6 +119,11 @@ async fn real_main() -> Result<()> {
         Command::Record { name, action, scope, config } => record(&config.path(), &name, action, scope).await,
         Command::List { config } => list(&config.path()),
         Command::Devices { config } => show_devices(&config.path()),
+        Command::ImportEasystroke { export, dry_run, config } => {
+            // Only the default config is the one a running daemon uses.
+            let reload = config.config.is_none();
+            import(&export, dry_run, &config.path(), reload).await
+        }
         Command::Reload => {
             let r = ipc::call(&Request::Reload, Duration::from_secs(5)).await?;
             println!("{}", r.message.unwrap_or_default());
@@ -187,6 +203,37 @@ async fn record(
     }
     let r = ipc::call(&Request::Reload, Duration::from_secs(5)).await?;
     println!("{}", r.message.unwrap_or_default());
+    Ok(())
+}
+
+async fn import(export: &std::path::Path, dry_run: bool, path: &std::path::Path, reload: bool) -> Result<()> {
+    let json = std::fs::read_to_string(export).with_context(|| format!("reading {}", export.display()))?;
+    Config::load_or_init(path)?; // creates the default config if needed
+    let summary = if dry_run {
+        let existing = std::fs::read_to_string(path)?;
+        let (toml, summary) = restroke::import::preview(&json, &existing)?;
+        println!("{toml}");
+        summary
+    } else {
+        let stamp = restroke::import::timestamp();
+        let (backup, summary) = restroke::import::import_into(&json, path, &stamp)?;
+        println!("Backup of the previous config: {}", backup.display());
+        println!("Imported into {}", path.display());
+        summary
+    };
+    eprintln!(
+        "{} group(s), {} app(s), {} gesture(s), {} override(s); {} gesture(s) imported disabled",
+        summary.groups, summary.apps, summary.gestures, summary.overrides, summary.disabled
+    );
+    for n in &summary.notes {
+        eprintln!("note: {n}");
+    }
+    if !dry_run && reload {
+        match ipc::call(&Request::Reload, Duration::from_secs(5)).await {
+            Ok(r) => println!("{}", r.message.unwrap_or_default()),
+            Err(_) => println!("(restroke isn't running; the import is used the next time it starts)"),
+        }
+    }
     Ok(())
 }
 

@@ -782,7 +782,12 @@ pub fn add_stroke(
 
 /// One stroke per line (wrapped every 8 points), so recorded gestures stay
 /// readable.
-fn format_strokes(strokes: &mut toml_edit::Array) {
+pub fn format_strokes(strokes: &mut toml_edit::Array) {
+    if strokes.is_empty() {
+        strokes.set_trailing("");
+        strokes.set_trailing_comma(false);
+        return;
+    }
     for v in strokes.iter_mut() {
         if let Some(inner) = v.as_array_mut() {
             for (i, x) in inner.iter_mut().enumerate() {

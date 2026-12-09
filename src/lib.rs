@@ -8,6 +8,7 @@ pub mod config;
 pub mod daemon;
 pub mod devices;
 pub mod hyprland;
+pub mod import;
 pub mod ipc;
 pub mod mouse;
 pub mod scopes;
