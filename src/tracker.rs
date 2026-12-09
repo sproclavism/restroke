@@ -29,6 +29,9 @@ pub struct TrackerConfig {
     /// movement counts as a gesture.
     pub start_distance: f64,
     pub hold_timeout: Duration,
+    /// `false` in apps where gestures are turned off: everything passes
+    /// straight through.
+    pub enabled: bool,
 }
 
 #[derive(Debug, PartialEq)]
@@ -160,7 +163,7 @@ impl Tracker {
 
         match &mut self.state {
             State::Idle => {
-                if info.gesture_press {
+                if info.gesture_press && self.cfg.enabled {
                     self.state = State::Pending {
                         press: frame,
                         buffered: Vec::new(),
@@ -278,6 +281,7 @@ mod tests {
             button: BTN,
             start_distance: 10.0,
             hold_timeout: Duration::from_millis(250),
+            enabled: true,
         })
     }
 
@@ -432,6 +436,18 @@ mod tests {
             forwarded(&out),
             vec![vec![InputEvent::new(EventType::KEY.0, KeyCode::BTN_LEFT.code(), 0)]]
         );
+    }
+
+    #[test]
+    fn disabled_passes_the_gesture_button_through() {
+        let mut t = tracker();
+        let mut cfg = t.cfg.clone();
+        cfg.enabled = false;
+        t.set_config(cfg);
+        let frames = vec![key(BTN, 1), mv(50, 0), mv(50, 0), key(BTN, 0)];
+        let out = feed(&mut t, frames.clone(), Instant::now());
+        assert_eq!(forwarded(&out), frames);
+        assert!(t.deadline().is_none());
     }
 
     #[test]

@@ -2,6 +2,8 @@
 
 use std::io;
 use std::process::Stdio;
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
 use evdev::uinput::VirtualDevice;
 use evdev::{AttributeSet, BusType, EventType, InputEvent, InputId, KeyCode, RelativeAxisCode};
@@ -9,9 +11,14 @@ use evdev::{AttributeSet, BusType, EventType, InputEvent, InputId, KeyCode, Rela
 use crate::config::Action;
 use crate::devices::NAME_PREFIX;
 
+/// Pause between the combinations of a `keys` sequence.
+const SEQUENCE_GAP: Duration = Duration::from_millis(15);
+
 /// A virtual keyboard + pointer used to send key combinations and clicks.
+/// Cheap to clone; clones share the device.
+#[derive(Clone)]
 pub struct Injector {
-    dev: VirtualDevice,
+    dev: Arc<Mutex<VirtualDevice>>,
 }
 
 impl Injector {
@@ -31,29 +38,45 @@ impl Injector {
             .with_keys(&keys)?
             .with_relative_axes(&rel)?
             .build()?;
-        Ok(Injector { dev })
-    }
-
-    fn key(&mut self, code: KeyCode, down: bool) -> io::Result<()> {
-        self.dev.emit(&[InputEvent::new(EventType::KEY.0, code.code(), down as i32)])
+        Ok(Injector { dev: Arc::new(Mutex::new(dev)) })
     }
 
     /// Presses the keys in order and releases them in reverse order.
-    pub fn combo(&mut self, keys: &[KeyCode]) -> io::Result<()> {
+    pub fn combo(&self, keys: &[KeyCode]) -> io::Result<()> {
+        let mut dev = self.dev.lock().unwrap_or_else(|e| e.into_inner());
+        let mut key = |code: KeyCode, down: bool| {
+            dev.emit(&[InputEvent::new(EventType::KEY.0, code.code(), down as i32)])
+        };
         for &k in keys {
-            self.key(k, true)?;
+            key(k, true)?;
         }
         for &k in keys.iter().rev() {
-            self.key(k, false)?;
+            key(k, false)?;
         }
         Ok(())
     }
 
-    pub fn run(&mut self, action: &Action) -> io::Result<()> {
+    pub fn run(&self, action: &Action) -> io::Result<()> {
         match action {
             Action::Command(cmd) => spawn_command(cmd),
             Action::Key(keys) => self.combo(keys),
             Action::Button(b) => self.combo(&[*b]),
+            Action::Keys(seq) => {
+                // Asynchronously, so the pauses never hold up input handling.
+                let (this, seq) = (self.clone(), seq.clone());
+                tokio::spawn(async move {
+                    for (i, keys) in seq.iter().enumerate() {
+                        if i > 0 {
+                            tokio::time::sleep(SEQUENCE_GAP).await;
+                        }
+                        if let Err(e) = this.combo(keys) {
+                            crate::log!("key sequence failed: {e}");
+                            return;
+                        }
+                    }
+                });
+                Ok(())
+            }
         }
     }
 }

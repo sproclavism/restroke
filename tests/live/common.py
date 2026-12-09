@@ -47,9 +47,10 @@ def settle(seconds=0.4):
 class Listener:
     """The GTK window that logs the pointer events it receives."""
 
-    def __init__(self, tmp):
-        self.log = tmp / "listener.log"
-        env = dict(os.environ, GDK_BACKEND="wayland")
+    def __init__(self, tmp, cls="restroke-live-test", title="restroke-live-test"):
+        self.cls = cls
+        self.log = tmp / f"listener-{cls}.log"
+        env = dict(os.environ, GDK_BACKEND="wayland", LISTENER_CLASS=cls, LISTENER_TITLE=title)
         self.proc = subprocess.Popen(
             ["/usr/bin/python3", str(HERE / "listener.py")],  # needs system GTK bindings
             stdout=open(self.log, "w"), stderr=subprocess.STDOUT, env=env,
@@ -58,7 +59,7 @@ class Listener:
 
     def window(self):
         for w in json.loads(hypr("clients", "-j") or "[]"):
-            if w["class"] == "restroke-live-test":
+            if w["class"] == self.cls:
                 return w
         return None
 

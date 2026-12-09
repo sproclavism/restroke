@@ -1,12 +1,13 @@
 #!/usr/bin/env python3
 """Tiny native-Wayland GTK3 window that logs pointer events it receives."""
+import os
 import sys
 import gi
 
 gi.require_version("Gtk", "3.0")
 from gi.repository import Gtk, Gdk, GLib  # noqa: E402
 
-GLib.set_prgname("restroke-live-test")
+GLib.set_prgname(os.environ.get("LISTENER_CLASS", "restroke-live-test"))
 
 
 def log(*a):
@@ -15,7 +16,7 @@ def log(*a):
 
 class W(Gtk.Window):
     def __init__(self):
-        super().__init__(title="restroke-live-test")
+        super().__init__(title=os.environ.get("LISTENER_TITLE", "restroke-live-test"))
         self.set_default_size(500, 400)
         area = Gtk.EventBox()
         area.add(Gtk.Label(label="restroke live test - please don't touch the mouse"))

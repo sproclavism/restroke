@@ -10,10 +10,12 @@ pub mod devices;
 pub mod hyprland;
 pub mod ipc;
 pub mod mouse;
+pub mod scopes;
 pub mod stroke;
 pub mod touchpad;
 pub mod trail;
 pub mod tracker;
+pub mod window;
 
 static VERBOSE: AtomicBool = AtomicBool::new(false);
 

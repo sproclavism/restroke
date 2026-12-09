@@ -6,8 +6,8 @@ shape, release — and a command, key combination or click runs.
 restroke is a successor to [easystroke](https://github.com/thjaeger/easystroke),
 which stopped working on Wayland because it relied on X11 grabs. It reuses
 easystroke's stroke matcher (ported to Rust and checked against the original)
-and works below the compositor, so it runs on any compositor. On Hyprland it
-also supports app-specific gestures.
+and works below the compositor, so it runs on any compositor. Some extras
+need compositor support; see [Compositor support](#compositor-support).
 
 **Status: early/alpha.** The core works and is covered by unit tests and
 end-to-end tests, but there is no settings GUI yet.
@@ -91,7 +91,8 @@ While the daemon is running:
 restroke record "Back" --key alt+left
 restroke record "Terminal" --command ghostty
 restroke record "Paste" --button middle
-restroke record "Close tab" --key ctrl+w --app zen     # only in this app
+restroke record "Search" --keys "ctrl+l, ctrl+a"        # one after the other
+restroke record "Close tab" --key ctrl+w --in Browsers   # only in this group/app
 restroke record "Back"                                  # add another variant
 ```
 
@@ -100,12 +101,13 @@ the daemon reloads. If the new stroke looks like an existing gesture, you get
 a warning. Draw a gesture the way you'll draw it later, and record extra
 variants of shapes you draw inconsistently.
 
-`--app` takes the Hyprland window class (`hyprctl activewindow`). An
-app-specific gesture wins over a global one in that app, so you can override
-a global shape per app.
+`--in` takes the name of a group or app (see [Window targeting](#window-targeting)).
+If there's no group or app with that name yet, an app is created that matches
+windows of that class (`hyprctl activewindow` shows the class).
 
-Other commands: `restroke list`, `restroke status`, `restroke reload` (after
-editing the config by hand; `SIGHUP` works too).
+Other commands: `restroke list` (gestures per group/app), `restroke status`
+(also shows the window under the pointer and which groups/apps apply to it),
+`restroke reload` (after editing the config by hand; `SIGHUP` works too).
 
 ## Configuration
 
@@ -129,18 +131,105 @@ enabled = true
 
 [[gesture]]
 name = "Back"
-key = "alt+left"           # or: command = "...", or: button = "..."
-app = "zen"                # optional: Hyprland window class
+key = "alt+left"           # the action, see below
 strokes = [[0, 0.5, 1, 0.5]]   # one or more strokes: flat x, y, x, y, ... (y down)
 ```
 
 Strokes are normalised for position and size, so you can also write simple
 shapes by hand: `[0, 0, 0, 1, 1, 1]` is an "L".
 
+Actions (exactly one per gesture):
+
+```toml
+command = "notify-send hi"         # run with sh -c
+key = "ctrl+shift+t"               # press a key combination
+keys = ["ctrl+l", "f6", "enter"]   # several, one after the other
+button = "middle"                  # click a mouse button
+```
+
+`enabled = false` keeps a gesture in the file without using it (it then
+doesn't need an action).
+
 Key combinations use Linux key names (`ctrl`, `shift`, `alt`, `super`,
 `left`, `f5`, `a`, `volumeup`, `KEY_*`, ...). They are physical keys, so letters
 follow US QWERTY positions; your compositor applies your layout. To type text
 or use layout-dependent shortcuts, use a command such as `wtype`.
+
+## Window targeting
+
+Like easystroke, gestures form a tree: **global** gestures apply everywhere,
+**groups** collect apps (and can contain other groups), and **apps** are
+identified by window class and/or title. A gesture belongs to one place in the
+tree, and can have a different action, or be turned off, further down.
+
+```toml
+[[group]]
+name = "Browsers"
+
+[[group]]
+name = "Video sites"
+parent = "Browsers"                       # groups can nest
+
+[[app]]
+name = "Zen"
+group = "Browsers"
+match = { class = "zen" }
+
+[[app]]
+name = "YouTube"
+group = "Video sites"
+match = { class = "zen|firefox", title = "YouTube" }
+
+[[app]]
+name = "Blender"
+match = [{ class = "blender" }, { title = "Blender" }]   # alternatives
+gestures = false                          # restroke stays out of the way here
+
+[[app]]
+name = "Okular"
+match = { class = "org.kde.okular" }
+gesture_button = "middle"                 # a different gesture button here
+
+[[gesture]]
+name = "Next"
+key = "ctrl+tab"                          # everywhere ...
+strokes = [[0, 0.5, 1, 0.5]]
+override = { Browsers = { key = "ctrl+pagedown" }, YouTube = { key = "shift+n" }, Okular = "off" }
+
+[[gesture]]
+name = "Reload"
+in = "Browsers"                           # only in Browsers (and everything in it)
+key = "f5"
+strokes = [[0.5, 0, 0.5, 1]]
+override = { "Video sites" = "off" }
+```
+
+How it's resolved:
+
+- **Which app is a window?** `class` is a regular expression that must match
+  the whole window class; `title` is a regular expression that may match
+  anywhere in the title. Both are case-insensitive, and when both are given
+  both must match. `match` can be a list of alternatives. If several apps
+  match, the more specific one wins (class *and* title beats class only), then
+  the first one in the file. A window that matches no app only gets global
+  gestures.
+- **Which gestures apply?** The window's app, its group, that group's parent
+  and so on, plus the global gestures. A gesture with `in = "X"` applies only
+  if X is among those.
+- **Which action?** `override` keys are names of groups or apps *inside* the
+  gesture's own place in the tree. For a window, the most specific override
+  along its chain wins (app before group before parent group); `"off"` removes
+  the gesture there. Without an override the gesture's own action is used.
+- **Which gesture?** The best-matching shape among the gestures that apply.
+  On equal scores the more specific one wins.
+- **`gestures` / `gesture_button`** can be set on apps and groups; the most
+  specific setting wins. With `gestures = false` the gesture button behaves
+  completely normally in those windows.
+
+Names of groups and apps must be unique (they share one namespace).
+Window targeting uses Hyprland to know which window is under the pointer
+(with `follow_mouse = 1`, the focused window); see
+[Compositor support](#compositor-support).
 
 ## Trail
 
@@ -224,7 +313,19 @@ end)
 
 or `exec-once = ~/.cargo/bin/restroke run` in `hyprland.conf`. Starting it from
 the compositor makes sure it inherits `HYPRLAND_INSTANCE_SIGNATURE`, which
-app-specific gestures need.
+window targeting needs.
+
+## Compositor support
+
+| Feature | Works with |
+|---|---|
+| Gestures with mouse and touchpad, all actions, recording, config | Everything: restroke reads input below the compositor (Wayland, X11, even a TTY) |
+| Trail overlay | Compositors with the layer-shell protocol: Hyprland, Sway, KDE Plasma, river, niri, ... Not GNOME |
+| Trail starting at the cursor, on the right monitor | Hyprland. Elsewhere the trail is centred on the first monitor (Wayland has no general way to ask where the cursor is) |
+| Window targeting (groups, apps, overrides, per-app settings) | Hyprland. Elsewhere only global gestures apply |
+
+Window information could later also come from the `wlr-foreign-toplevel`
+protocol, which Sway, river and niri support too.
 
 ## Known limitations
 
@@ -251,7 +352,9 @@ fake touchpad without restroke as a baseline, then with it: pointer speed,
 taps, scrolling, tap-and-drag, the tap-then-draw gesture, and that the virtual
 touchpad stays in sync after gestures. `trail_test.py` checks the trail with
 screenshots: it appears at the cursor on the right monitor, grows, turns
-green/red, lets clicks through and disappears. They need the udev rules above and
+green/red, lets clicks through and disappears. `targeting_test.py` opens two
+windows and checks overrides, group gestures, `gestures = false` and per-app
+gesture buttons. They need the udev rules above and
 a Hyprland session, and the mouse must not be moved while they run.
 
 `tests/reference/` contains easystroke's original `stroke.c` and the scripts

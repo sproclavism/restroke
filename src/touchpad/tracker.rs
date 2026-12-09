@@ -51,6 +51,8 @@ pub struct TpConfig {
     pub start_distance_mm: f64,
     /// Holding the second touch still this long = libinput's tap-and-drag.
     pub hold_timeout: Duration,
+    /// `false` in apps where gestures are turned off: no probing at all.
+    pub enabled: bool,
 }
 
 /// Touchpad resolution in device units per millimetre.
@@ -313,7 +315,12 @@ impl TpTracker {
 
         match std::mem::replace(&mut self.state, State::Idle) {
             State::Idle => {
-                if before.fingers() == 0 && fingers > 0 && fingers <= self.cfg.tap_fingers && !self.phys.clicked() {
+                if self.cfg.enabled
+                    && before.fingers() == 0
+                    && fingers > 0
+                    && fingers <= self.cfg.tap_fingers
+                    && !self.phys.clicked()
+                {
                     let mut starts = HashMap::new();
                     for (slot, id, x, y) in self.phys.touches() {
                         starts.insert((slot, id), (x, y));
@@ -425,6 +432,7 @@ mod tests {
                 tap_wait: Duration::from_millis(200),
                 start_distance_mm: 3.0,
                 hold_timeout: Duration::from_millis(250),
+                enabled: true,
             },
             Geometry { res_x: RES, res_y: RES },
             TpState::new(4),
@@ -713,6 +721,19 @@ mod tests {
         }
         r.send(&[]);
         r.take();
+        r.assert_in_sync();
+    }
+
+    #[test]
+    fn disabled_forwards_taps_immediately() {
+        let mut r = Run::new();
+        let mut cfg = r.t.cfg.clone();
+        cfg.enabled = false;
+        r.t.set_config(cfg);
+        r.send(&[(0, 300, 300)]);
+        r.send(&[(0, 300, 300), (1, 450, 300)]);
+        r.send(&[]);
+        assert_eq!(r.emitted(), 3, "nothing held back");
         r.assert_in_sync();
     }
 

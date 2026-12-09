@@ -31,6 +31,23 @@ impl ConfigArg {
     }
 }
 
+#[derive(Args)]
+#[group(multiple = false)]
+struct ActionArgs {
+    /// Shell command to run
+    #[arg(long)]
+    command: Option<String>,
+    /// Key combination to press, e.g. "alt+left"
+    #[arg(long)]
+    key: Option<String>,
+    /// Key combinations to press one after the other, e.g. "ctrl+l, f6"
+    #[arg(long)]
+    keys: Option<String>,
+    /// Mouse button to click, e.g. "middle"
+    #[arg(long)]
+    button: Option<String>,
+}
+
 #[derive(Subcommand)]
 enum Command {
     /// Run the gesture daemon (grabs your mice).
@@ -49,18 +66,12 @@ enum Command {
     Record {
         /// Gesture name
         name: String,
-        /// Shell command to run
-        #[arg(long, group = "action")]
-        command: Option<String>,
-        /// Key combination to press, e.g. "alt+left"
-        #[arg(long, group = "action")]
-        key: Option<String>,
-        /// Mouse button to click, e.g. "middle"
-        #[arg(long, group = "action")]
-        button: Option<String>,
-        /// Only in windows of this Hyprland class (see `hyprctl activewindow`)
-        #[arg(long)]
-        app: Option<String>,
+        #[command(flatten)]
+        action: ActionArgs,
+        /// Group or app the gesture belongs to. An unknown name creates an
+        /// app for that window class (see `hyprctl activewindow`).
+        #[arg(long = "in", value_name = "GROUP_OR_APP")]
+        scope: Option<String>,
         #[command(flatten)]
         config: ConfigArg,
     },
@@ -94,9 +105,7 @@ async fn real_main() -> Result<()> {
             restroke::set_verbose(verbose);
             restroke::daemon::run(&config.path(), exit_after.map(Duration::from_secs)).await
         }
-        Command::Record { name, command, key, button, app, config } => {
-            record(&config.path(), &name, command, key, button, app).await
-        }
+        Command::Record { name, action, scope, config } => record(&config.path(), &name, action, scope).await,
         Command::List { config } => list(&config.path()),
         Command::Devices { config } => show_devices(&config.path()),
         Command::Reload => {
@@ -115,34 +124,38 @@ async fn real_main() -> Result<()> {
 async fn record(
     path: &std::path::Path,
     name: &str,
-    command: Option<String>,
-    key: Option<String>,
-    button: Option<String>,
-    app: Option<String>,
+    action: ActionArgs,
+    scope: Option<String>,
 ) -> Result<()> {
     // Validate before asking the user to draw anything.
-    let action = match (command, key, button) {
-        (Some(c), _, _) => Some(("command", c)),
-        (_, Some(k), _) => {
+    let action: Option<(&str, toml_edit::Value)> = match action {
+        ActionArgs { command: Some(c), .. } => Some(("command", c.into())),
+        ActionArgs { key: Some(k), .. } => {
             config::parse_key_combo(&k)?;
-            Some(("key", k))
+            Some(("key", k.into()))
         }
-        (_, _, Some(b)) => {
+        ActionArgs { keys: Some(ks), .. } => {
+            let mut arr = toml_edit::Array::new();
+            for k in ks.split(',').map(str::trim) {
+                config::parse_key_combo(k)?;
+                arr.push(k);
+            }
+            Some(("keys", arr.into()))
+        }
+        ActionArgs { button: Some(b), .. } => {
             config::parse_button(&b)?;
-            Some(("button", b))
+            Some(("button", b.into()))
         }
         _ => None,
     };
     let cfg = Config::load_or_init(path)?;
-    let exists = cfg
-        .gestures
-        .iter()
-        .any(|g| g.name == name && g.app.as_deref() == app.as_deref());
+    let scope_id = scope.as_deref().and_then(|s| cfg.scopes.find(s));
+    let exists = cfg.gestures.iter().any(|g| g.name == name && g.scope == scope_id);
     match (&action, exists) {
         (Some(_), true) => bail!(
             "gesture \"{name}\" already exists; run without an action to add another stroke to it"
         ),
-        (None, false) => bail!("no gesture \"{name}\" yet; give --command, --key or --button"),
+        (None, false) => bail!("no gesture \"{name}\" yet; give --command, --key, --keys or --button"),
         _ => {}
     }
 
@@ -162,14 +175,12 @@ async fn record(
             );
         }
     }
-    let created = config::add_stroke(
-        path,
-        name,
-        action.as_ref().map(|(k, v)| (*k, v.as_str())),
-        app.as_deref(),
-        &points,
-    )?;
-    if created {
+    let added = config::add_stroke(path, name, action, scope.as_deref(), &points)?;
+    if added.new_app {
+        let s = scope.as_deref().unwrap_or_default();
+        println!("Created [[app]] \"{s}\" for windows of class \"{s}\" (edit its `match` if needed)");
+    }
+    if added.new_gesture {
         println!("Saved new gesture \"{name}\" to {}", path.display());
     } else {
         println!("Added another stroke to \"{name}\"");
@@ -180,17 +191,52 @@ async fn record(
 }
 
 fn list(path: &std::path::Path) -> Result<()> {
+    use restroke::scopes::{ScopeId, ScopeKind};
+
     let cfg = Config::load_or_init(path)?;
     println!("{} (gesture button {:?})", path.display(), cfg.tracker.button);
-    for g in &cfg.gestures {
-        let action = match &g.action {
-            config::Action::Command(c) => format!("command: {c}"),
-            config::Action::Key(k) => format!("key: {k:?}"),
-            config::Action::Button(b) => format!("button: {b:?}"),
-        };
-        let app = g.app.as_deref().map(|a| format!(" [{a}]")).unwrap_or_default();
-        println!("  {}{app}: {action} ({} stroke(s))", g.name, g.strokes.len());
+
+    let gesture_line = |g: &config::Gesture, indent: &str| {
+        let action = g.action.as_ref().map_or("(no action)".to_string(), |a| a.describe());
+        let off = if g.enabled { "" } else { "  [disabled]" };
+        println!("{indent}  {}: {action} ({} stroke(s)){off}", g.name, g.strokes.len());
+        for (sid, ov) in &g.overrides {
+            let what = ov.as_ref().map_or("off".to_string(), |a| a.describe());
+            println!("{indent}      in {}: {what}", cfg.scopes.name(*sid));
+        }
+    };
+    fn walk(
+        cfg: &Config,
+        parent: Option<ScopeId>,
+        depth: usize,
+        gesture_line: &dyn Fn(&config::Gesture, &str),
+    ) {
+        for (id, s) in cfg.scopes.iter().filter(|(_, s)| s.parent == parent) {
+            let indent = "  ".repeat(depth);
+            let kind = match &s.kind {
+                ScopeKind::Group => "group",
+                ScopeKind::App(_) => "app",
+            };
+            let mut notes = Vec::new();
+            if s.gestures == Some(false) {
+                notes.push("gestures off".to_string());
+            }
+            if let Some(b) = s.gesture_button {
+                notes.push(format!("button {b:?}"));
+            }
+            let notes = if notes.is_empty() { String::new() } else { format!(" ({})", notes.join(", ")) };
+            println!("{indent}{kind} {}{notes}", s.name);
+            for g in cfg.gestures.iter().filter(|g| g.scope == Some(id)) {
+                gesture_line(g, &indent);
+            }
+            walk(cfg, Some(id), depth + 1, gesture_line);
+        }
     }
+    println!("global");
+    for g in cfg.gestures.iter().filter(|g| g.scope.is_none()) {
+        gesture_line(g, "");
+    }
+    walk(&cfg, None, 0, &gesture_line);
     Ok(())
 }
 

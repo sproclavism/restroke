@@ -48,6 +48,7 @@ impl TouchpadSettings {
             tap_wait: Duration::from_millis(self.tap_wait_ms),
             start_distance_mm: self.start_distance_mm,
             hold_timeout: Duration::from_millis(self.hold_timeout_ms),
+            enabled: true,
         })
     }
 }
