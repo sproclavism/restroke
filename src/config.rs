@@ -12,6 +12,8 @@ use evdev::KeyCode;
 use serde::Deserialize;
 
 use crate::stroke::{self, Stroke};
+use crate::touchpad::TouchpadSettings;
+use crate::touchpad::tracker::TpConfig;
 use crate::tracker::TrackerConfig;
 
 /// Number of points strokes are resampled to before storing/matching.
@@ -24,6 +26,8 @@ struct RawConfig {
     settings: RawSettings,
     #[serde(default)]
     devices: DeviceFilter,
+    #[serde(default)]
+    touchpad: TouchpadSettings,
     #[serde(default, rename = "gesture")]
     gestures: Vec<RawGesture>,
 }
@@ -108,6 +112,9 @@ pub struct Config {
     pub tracker: TrackerConfig,
     pub min_score: f64,
     pub devices: DeviceFilter,
+    pub touchpad: TouchpadSettings,
+    /// Validated touchpad tracker settings (also when disabled).
+    pub touchpad_tracker: TpConfig,
     pub gestures: Vec<Gesture>,
 }
 
@@ -167,7 +174,15 @@ impl Config {
             }
             gestures.push(Gesture { name: g.name, app: g.app, action, strokes });
         }
-        Ok(Config { tracker, min_score: s.min_score, devices: raw.devices, gestures })
+        let touchpad_tracker = raw.touchpad.tp_config().context("[touchpad]")?;
+        Ok(Config {
+            tracker,
+            min_score: s.min_score,
+            devices: raw.devices,
+            touchpad: raw.touchpad,
+            touchpad_tracker,
+            gestures,
+        })
     }
 }
 
@@ -311,6 +326,19 @@ include = []
 exclude = []
 # Virtual mice (e.g. from other remappers) are skipped unless listed here.
 allow_virtual = []
+
+[touchpad]
+# Touchpad gestures: tap with `tap_fingers` fingers (2 = the right-click tap),
+# then touch again within `tap_wait_ms` and draw. A tap on its own still
+# clicks, and tap + holding still still drags. Needs
+# contrib/71-restroke-touchpad.rules. [devices] include/exclude apply too.
+enabled = false
+tap_fingers = 2
+tap_wait_ms = 200
+# How far (mm) the finger must move before it's a gesture.
+start_distance_mm = 3.0
+# Holding the finger still this long after the tap = normal tap-and-drag.
+hold_timeout_ms = 250
 
 # Each gesture has a name, exactly one action, optionally an `app` (Hyprland
 # window class, case-insensitive) and one or more strokes. A stroke is a flat

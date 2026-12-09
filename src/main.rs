@@ -208,7 +208,11 @@ fn show_devices(path: &std::path::Path) -> Result<()> {
                         "GRAB"
                     }
                     Verdict::NotAMouse => "-",
-                    Verdict::Touchpad => "touchpad (skipped)",
+                    Verdict::Touchpad if cfg.touchpad.enabled => {
+                        grab += 1;
+                        "GRAB (touchpad)"
+                    }
+                    Verdict::Touchpad => "touchpad (off, see [touchpad])",
                     Verdict::Virtual => "virtual (skipped)",
                     Verdict::Filtered => "excluded by [devices]",
                 };
@@ -220,6 +224,9 @@ fn show_devices(path: &std::path::Path) -> Result<()> {
     }
     if denied > 0 {
         println!("\n{denied} device(s) not readable (permission denied).");
+        if cfg.touchpad.enabled {
+            println!("Touchpads need contrib/71-restroke-touchpad.rules to be readable.");
+        }
     }
     if grab == 0 {
         println!(

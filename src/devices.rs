@@ -8,13 +8,14 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result};
-use evdev::{AbsoluteAxisCode, Device, KeyCode, RelativeAxisCode};
+use evdev::{AbsoluteAxisCode, Device, KeyCode, PropType, RelativeAxisCode};
 use futures_util::StreamExt;
 use inotify::{Inotify, WatchMask};
 use tokio::sync::{mpsc, watch};
 use tokio::task::JoinHandle;
 
 use crate::config::DeviceFilter;
+use crate::touchpad::tracker::TpConfig;
 use crate::tracker::TrackerConfig;
 
 /// Prefix of our own virtual devices, so we never grab them.
@@ -45,12 +46,15 @@ pub fn classify(path: &Path, dev: &Device, filter: &DeviceFilter) -> Verdict {
     }
     let keys = dev.supported_keys();
     let has_key = |k: KeyCode| keys.is_some_and(|ks| ks.contains(k));
-    if has_key(KeyCode::BTN_TOOL_FINGER)
-        || dev
-            .supported_absolute_axes()
-            .is_some_and(|a| a.contains(AbsoluteAxisCode::ABS_MT_POSITION_X))
-    {
-        return Verdict::Touchpad;
+    let has_mt = dev
+        .supported_absolute_axes()
+        .is_some_and(|a| a.contains(AbsoluteAxisCode::ABS_MT_POSITION_X));
+    let direct = dev.properties().contains(PropType::DIRECT); // touchscreens, tablets
+    if has_key(KeyCode::BTN_TOOL_FINGER) && !direct {
+        return if filter.allows(name) { Verdict::Touchpad } else { Verdict::Filtered };
+    }
+    if has_mt || direct {
+        return Verdict::NotAMouse;
     }
     let rel = dev.supported_relative_axes();
     let has_rel = |r: RelativeAxisCode| rel.is_some_and(|rs| rs.contains(r));
@@ -97,10 +101,13 @@ pub(crate) const ENODEV: i32 = 19;
 /// How long a new mirror device gets to be set up before we grab the device.
 pub(crate) const MIRROR_SETTLE: std::time::Duration = std::time::Duration::from_millis(500);
 
-/// Watches `/dev/input` and runs a task per grabbed mouse.
+/// Watches `/dev/input` and runs a task per grabbed mouse (and touchpad, if
+/// enabled).
 pub struct DeviceManager {
     filter: DeviceFilter,
     cfg: watch::Receiver<TrackerConfig>,
+    /// `Some` when touchpad support is enabled.
+    touchpad: Option<watch::Receiver<TpConfig>>,
     events: mpsc::UnboundedSender<DeviceEvent>,
     shutdown: watch::Receiver<bool>,
     tasks: HashMap<PathBuf, JoinHandle<()>>,
@@ -110,10 +117,11 @@ impl DeviceManager {
     pub fn new(
         filter: DeviceFilter,
         cfg: watch::Receiver<TrackerConfig>,
+        touchpad: Option<watch::Receiver<TpConfig>>,
         events: mpsc::UnboundedSender<DeviceEvent>,
         shutdown: watch::Receiver<bool>,
     ) -> DeviceManager {
-        DeviceManager { filter, cfg, events, shutdown, tasks: HashMap::new() }
+        DeviceManager { filter, cfg, touchpad, events, shutdown, tasks: HashMap::new() }
     }
 
     fn consider(&mut self, path: &Path) {
@@ -124,17 +132,17 @@ impl DeviceManager {
         // Opening fails right after hotplug until udev has applied the
         // permissions; we retry on the following IN_ATTRIB event.
         let Ok(dev) = Device::open(path) else { return };
-        if classify(path, &dev, &self.filter) != Verdict::Grab {
-            return;
-        }
-        let task = tokio::spawn(crate::mouse::run(
-            path.to_path_buf(),
-            dev,
-            self.cfg.clone(),
-            self.events.clone(),
-            self.shutdown.clone(),
-        ));
-        self.tasks.insert(path.to_path_buf(), task);
+        let (path, events, shutdown) = (path.to_path_buf(), self.events.clone(), self.shutdown.clone());
+        let task = match (classify(&path, &dev, &self.filter), &self.touchpad) {
+            (Verdict::Grab, _) => {
+                tokio::spawn(crate::mouse::run(path.clone(), dev, self.cfg.clone(), events, shutdown))
+            }
+            (Verdict::Touchpad, Some(tp)) => {
+                tokio::spawn(crate::touchpad::device::run(path.clone(), dev, tp.clone(), events, shutdown))
+            }
+            _ => return,
+        };
+        self.tasks.insert(path, task);
     }
 
     /// Runs until shutdown, then waits for all device tasks to release

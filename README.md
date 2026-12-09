@@ -119,6 +119,9 @@ include = []               # only mice whose name contains one of these (empty =
 exclude = []               # never these
 allow_virtual = []         # virtual mice are skipped unless listed here
 
+[touchpad]                 # optional, see "Touchpad" below
+enabled = false
+
 [[gesture]]
 name = "Back"
 key = "alt+left"           # or: command = "...", or: button = "..."
@@ -133,6 +136,46 @@ Key combinations use Linux key names (`ctrl`, `shift`, `alt`, `super`,
 `left`, `f5`, `a`, `volumeup`, `KEY_*`, ...). They are physical keys, so letters
 follow US QWERTY positions; your compositor applies your layout. To type text
 or use layout-dependent shortcuts, use a command such as `wtype`.
+
+## Touchpad (optional)
+
+On a touchpad the trigger is a **two-finger tap (right-click tap), then touch
+again and draw**, like easystroke with libinput's tap-and-drag. Off by default:
+
+```toml
+[touchpad]
+enabled = true
+tap_fingers = 2            # fingers of the triggering tap
+tap_wait_ms = 200          # the drawing touch must start this soon after the tap
+start_distance_mm = 3.0    # how far the finger must move before it's a gesture
+hold_timeout_ms = 250      # tap + holding still this long = normal tap-and-drag
+```
+
+It also needs read access to touchpads (in addition to `70-restroke.rules`):
+
+```sh
+sudo cp contrib/71-restroke-touchpad.rules /etc/udev/rules.d/
+sudo udevadm control --reload && sudo udevadm trigger
+```
+
+Then restart restroke; `restroke devices` should list the touchpad as
+`GRAB (touchpad)`.
+
+The touchpad is passed through as a virtual *touchpad*, so the compositor
+keeps doing all normal touchpad handling (pointer, tapping, scrolling,
+gestures, palm detection, disable-while-typing). restroke only holds back a
+touch until it's clear it isn't the trigger tap; for ordinary pointer motion
+that's until the finger has moved about a millimetre. Behaviour:
+
+- Two-finger tap on its own: still a right-click, about 0.2 s later than
+  without restroke (it waits to see whether you start drawing).
+- Two-finger tap, then touch and hold still: libinput's right-button drag.
+- Two-finger tap, then touch and draw: a gesture. The cursor doesn't move, and
+  nothing reaches the application.
+- Everything else is unchanged.
+
+Gestures are shared between mouse and touchpad (strokes are normalised for
+size), and `restroke record` works with either.
 
 ## Autostart
 
@@ -151,9 +194,10 @@ app-specific gestures need.
 ## Known limitations
 
 - The cursor doesn't move while you draw, and there's no on-screen trail yet.
-- Changes to `[devices]` need a restart.
-- Hyprland applies per-device settings by device name; grabbed mice show up as
-  `restroke <name>` (`hyprctl devices`).
+- Changes to `[devices]` and turning the touchpad on/off need a restart.
+- Hyprland applies per-device settings by device name; grabbed devices show up
+  as `restroke <name>` (`hyprctl devices`). Per-device settings such as
+  touchpad sensitivity need to use that name.
 - Unplugging a grabbed mouse prints a harmless `Failed to ungrab device` line
   from the evdev library.
 
@@ -167,7 +211,10 @@ cargo build && uv run --with evdev python tests/live/mouse_test.py
 The live tests in `tests/live/` drive the real daemon with fake virtual devices
 (your real devices are not touched) and check what a small GTK window
 receives. `mouse_test.py` covers clicks, scrolling, gestures, hold, cancel,
-recording, hot-plugging and clean shutdown. They need the udev rule above and
+recording, hot-plugging and clean shutdown. `touchpad_test.py` first checks a
+fake touchpad without restroke as a baseline, then with it: pointer speed,
+taps, scrolling, tap-and-drag, the tap-then-draw gesture, and that the virtual
+touchpad stays in sync after gestures. They need the udev rules above and
 a Hyprland session, and the mouse must not be moved while they run.
 
 `tests/reference/` contains easystroke's original `stroke.c` and the scripts

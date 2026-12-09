@@ -19,6 +19,7 @@ struct Daemon {
     config_path: PathBuf,
     config: Config,
     cfg_tx: watch::Sender<crate::tracker::TrackerConfig>,
+    tp_tx: watch::Sender<crate::touchpad::tracker::TpConfig>,
     injector: Injector,
     devices: BTreeMap<PathBuf, String>,
     recorder: Option<oneshot::Sender<Response>>,
@@ -37,7 +38,9 @@ pub async fn run(config_path: &Path, exit_after: Option<Duration>) -> Result<()>
     let (dev_tx, mut dev_rx) = mpsc::unbounded_channel();
     let (ipc_tx, mut ipc_rx) = mpsc::unbounded_channel();
 
-    let manager = DeviceManager::new(config.devices.clone(), cfg_rx, dev_tx, shutdown_rx);
+    let (tp_tx, tp_rx) = watch::channel(config.touchpad_tracker.clone());
+    let touchpad = config.touchpad.enabled.then_some(tp_rx);
+    let manager = DeviceManager::new(config.devices.clone(), cfg_rx, touchpad, dev_tx, shutdown_rx);
     let manager = tokio::spawn(manager.run());
     tokio::spawn(ipc::serve(listener, ipc_tx));
 
@@ -52,6 +55,7 @@ pub async fn run(config_path: &Path, exit_after: Option<Duration>) -> Result<()>
         config_path: config_path.to_path_buf(),
         config,
         cfg_tx,
+        tp_tx,
         injector,
         devices: BTreeMap::new(),
         recorder: None,
@@ -196,10 +200,13 @@ impl Daemon {
     fn reload(&mut self) -> Result<usize> {
         match Config::load_or_init(&self.config_path) {
             Ok(new) => {
-                if new.devices != self.config.devices {
-                    log!("note: [devices] changes take effect after restarting restroke");
+                if new.devices != self.config.devices
+                    || new.touchpad.enabled != self.config.touchpad.enabled
+                {
+                    log!("note: [devices] and touchpad on/off changes take effect after restarting restroke");
                 }
                 let _ = self.cfg_tx.send(new.tracker.clone());
+                let _ = self.tp_tx.send(new.touchpad_tracker.clone());
                 self.config = new;
                 log!("reloaded {} gesture(s)", self.config.gestures.len());
                 Ok(self.config.gestures.len())
