@@ -1,0 +1,15 @@
+[package]
+name = "restroke"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+anyhow = "1"
+clap = { version = "4", features = ["derive"] }
+evdev = { version = "0.13", features = ["tokio"] }
+inotify = "0.11"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tokio = { version = "1", features = ["rt", "macros", "signal", "time", "net", "io-util", "sync", "fs", "process"] }
+toml = "1"
+toml_edit = "0.25"
