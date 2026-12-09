@@ -44,6 +44,9 @@ pub struct StrokeReport {
     pub ran: bool,
     /// `cancelled`, `too short`, `recorded`, or empty.
     pub note: String,
+    /// The drawn stroke, normalised (as stored in the config).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub points: Vec<(f64, f64)>,
 }
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]

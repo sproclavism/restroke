@@ -98,6 +98,21 @@ impl Model {
         Ok(())
     }
 
+    /// Adds an easystroke export to the config (after a backup file), as
+    /// one undoable change. Returns the backup's path.
+    pub fn import_easystroke(&mut self, json: &str) -> Result<PathBuf> {
+        if self.config.is_none() {
+            anyhow::bail!("the config file has an error; fix it first");
+        }
+        let prev = self.text.clone();
+        let stamp = restroke::import::timestamp();
+        let (backup, _) = restroke::import::import_into(json, &self.path, &stamp)?;
+        let text = std::fs::read_to_string(&self.path)?;
+        self.undo.push(prev);
+        self.set_text(text);
+        Ok(backup)
+    }
+
     /// Restores the file as it was before the last change.
     pub fn undo(&mut self) -> Result<()> {
         let Some(prev) = self.undo.pop() else { return Ok(()) };

@@ -3,6 +3,8 @@
 mod client;
 mod gestures;
 mod model;
+mod settings;
+mod testtab;
 mod thumb;
 
 use std::cell::RefCell;
@@ -26,11 +28,10 @@ const CSS: &str = r#"
 fn config_path() -> PathBuf {
     let mut args = std::env::args().skip(1);
     while let Some(a) = args.next() {
-        if a == "--config" || a == "-c" {
-            if let Some(p) = args.next() {
+        if (a == "--config" || a == "-c")
+            && let Some(p) = args.next() {
                 return PathBuf::from(p);
             }
-        }
     }
     restroke::config::default_path()
 }
@@ -67,15 +68,22 @@ fn build(app: &gtk::Application) {
     top.append(&reload);
 
     let gestures = GesturesTab::new(model.clone());
+    let test = testtab::TestTab::new(model.clone());
+    let settings = settings::SettingsTab::new(model.clone(), gestures.clone());
     let notebook = gtk::Notebook::new();
     notebook.append_page(&gestures.root, Some(&gtk::Label::new(Some("Gestures"))));
-    let soon = |what: &str| {
-        let l = gtk::Label::new(Some(&format!("{what} - coming in the next step.")));
-        l.add_css_class("dim-label");
-        l
-    };
-    notebook.append_page(&soon("Test"), Some(&gtk::Label::new(Some("Test"))));
-    notebook.append_page(&soon("Settings"), Some(&gtk::Label::new(Some("Settings"))));
+    notebook.append_page(&test.root, Some(&gtk::Label::new(Some("Test"))));
+    notebook.append_page(&settings.root, Some(&gtk::Label::new(Some("Settings"))));
+    // Watch strokes only while the Test tab is shown, so actions run
+    // normally the rest of the time.
+    let t = test.clone();
+    notebook.connect_switch_page(move |_, _, page| {
+        if page == 1 {
+            t.start();
+        } else {
+            t.stop();
+        }
+    });
 
     let content = gtk::Box::new(Orientation::Vertical, 0);
     content.append(&top);
@@ -93,7 +101,7 @@ fn build(app: &gtk::Application) {
     // Undo button state follows the model's history.
     let (m, u) = (model.clone(), undo.clone());
     *gestures.on_change.borrow_mut() = Some(Box::new(move || u.set_sensitive(!m.borrow().undo.is_empty())));
-    let (m, g, u) = (model.clone(), gestures.clone(), undo.clone());
+    let (m, g, u, st) = (model.clone(), gestures.clone(), undo.clone(), settings.clone());
     undo.connect_clicked(move |_| {
         let res = m.borrow_mut().undo();
         match res {
@@ -105,6 +113,7 @@ fn build(app: &gtk::Application) {
         }
         u.set_sensitive(!m.borrow().undo.is_empty());
         g.refresh();
+        st.rebuild();
     });
     let g = gestures.clone();
     reload.connect_clicked(move |_| {
@@ -120,11 +129,12 @@ fn build(app: &gtk::Application) {
 
     // Every couple of seconds: pick up external edits, show daemon status.
     let tick = {
-        let (m, g, status) = (model.clone(), gestures.clone(), status.clone());
+        let (m, g, status, st) = (model.clone(), gestures.clone(), status.clone(), settings.clone());
         move || {
             if m.borrow_mut().reload_if_changed() {
                 g.say("The config file was changed outside the GUI; reloaded it");
                 g.refresh();
+                st.rebuild();
             }
             let status = status.clone();
             glib::spawn_future_local(async move {

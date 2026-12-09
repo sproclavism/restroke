@@ -10,7 +10,7 @@ and works below the compositor, so it runs on any compositor. Some extras
 need compositor support; see [Compositor support](#compositor-support).
 
 **Status: early/alpha.** The core works and is covered by unit tests and
-end-to-end tests, but there is no settings GUI yet.
+end-to-end tests.
 
 ## How it works
 
@@ -82,6 +82,28 @@ Hold the **right** mouse button and swipe; with `--verbose` every stroke is
 logged with its best matches and scores. Normal right-clicks keep working.
 If anything ever goes wrong, `Ctrl-C` (or `pkill restroke` from another
 terminal) gives you your mouse back immediately.
+
+## Settings window
+
+`restroke-gui` edits everything without touching the TOML: the tree of
+global gestures, groups and apps; each gesture's shapes (with thumbnails),
+action and per-group/app overrides; app window rules (with "Pick window");
+a Test tab showing what you draw with its matches; settings; and the
+easystroke import. It's plain GTK4 (no libadwaita), so it follows your GTK
+theme.
+
+```sh
+cargo install --path . --features gui      # installs restroke and restroke-gui
+cp contrib/restroke-gui.desktop ~/.local/share/applications/   # optional: app launcher entry
+restroke-gui
+```
+
+The config file stays the source of truth: every change is written to it
+right away (comments and formatting are kept), but only if the result is a
+valid config, and the daemon is told to reload. **Undo** steps back through
+the session's changes, and edits made to the file by hand while the window is
+open are picked up. The window works without the daemon; recording shapes and
+the Test tab need `restroke run`.
 
 ## Recording gestures
 
@@ -399,6 +421,13 @@ green/red, shows the gesture's name, lets clicks through and disappears. `target
 windows and checks overrides, group gestures, `gestures = false` and per-app
 gesture buttons. `testmode_test.py` checks `restroke test`. They need the udev rules above and
 a Hyprland session, and the mouse must not be moved while they run.
+
+`gui_test.py` drives `restroke-gui` through the accessibility interface
+(AT-SPI, so the real pointer isn't used): selecting groups/apps and
+gestures, overrides, undo, new gestures with a recorded shape, renaming and
+deleting groups/apps, the Test and Settings tabs, and picking up external
+edits. Run it with the system Python (for AT-SPI):
+`cargo build --features gui && uv run --python /usr/bin/python3 --with evdev python tests/live/gui_test.py`.
 
 `tests/reference/` contains easystroke's original `stroke.c` and the scripts
 that produce the fixtures `tests/stroke_reference.rs` compares against.

@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=restroke
+GenericName=Mouse gestures
+Comment=Edit restroke's mouse gestures and settings
+Exec=restroke-gui
+Icon=input-mouse
+Terminal=false
+Categories=Settings;HardwareSettings;
+Keywords=gestures;mouse;strokes;easystroke;

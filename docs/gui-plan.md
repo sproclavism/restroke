@@ -1,6 +1,11 @@
 # Settings GUI — plan
 
-Status: agreed, being implemented step by step (see [Order of work](#order-of-work)).
+Status: implemented (all four steps). Differences from the plan:
+
+- Moving groups/apps is done with an "in group" choice in their panel rather
+  than drag and drop.
+- Pick window fills in the window class; a title rule can be added by hand
+  (the picked title is shown as a hint).
 
 ## Goals
 

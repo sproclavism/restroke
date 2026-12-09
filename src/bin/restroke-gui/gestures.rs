@@ -82,7 +82,7 @@ enum Here {
     Disabled,
 }
 
-fn here(c: &Config, g: &Gesture, sel: Option<ScopeId>, chain: &[ScopeId]) -> Here {
+fn here(g: &Gesture, sel: Option<ScopeId>, chain: &[ScopeId]) -> Here {
     if !g.enabled {
         return Here::Disabled;
     }
@@ -94,7 +94,6 @@ fn here(c: &Config, g: &Gesture, sel: Option<ScopeId>, chain: &[ScopeId]) -> Her
     {
         return ov.as_ref().map_or(Here::Off, |a| Here::Overridden(a.describe()));
     }
-    let _ = c;
     match g.action_in(chain) {
         Some(a) => Here::Inherited(a.describe()),
         None => Here::Off,
@@ -695,7 +694,7 @@ impl GesturesTab {
                 name_row.append(&l);
             }
             text.append(&name_row);
-            let (action_text, faded) = match here(c, g, sel, &chain) {
+            let (action_text, faded) = match here(g, sel, &chain) {
                 Here::Own(Some(a)) | Here::Inherited(a) => (a, false),
                 Here::Own(None) => ("no action".to_string(), true),
                 Here::Overridden(a) => (format!("{a}   (changed here)"), false),
@@ -787,8 +786,8 @@ impl GesturesTab {
 
         // Inherited gestures: what happens in the selected group/app.
         let here_choice = Rc::new(Cell::new(0u8)); // 0 inherited, 1 own action, 2 off
-        let action_spec_shown: Option<ActionSpec>;
-        if inherited {
+        
+        let action_spec_shown: Option<ActionSpec> = if inherited {
             let s = sel.expect("inherited implies a selection");
             let ov = g.overrides.iter().find(|(o, _)| *o == s).map(|(_, a)| a.clone());
             let row = hbox(10);
@@ -824,13 +823,13 @@ impl GesturesTab {
             segmented.append(&r_off);
             row.append(&segmented);
             self.editor.append(&row);
-            action_spec_shown = match ov {
+            match ov {
                 Some(Some(a)) => Some(spec_of(&a)),
                 _ => g.action_in(&m.chain()).map(spec_of).or_else(|| g.action.as_ref().map(spec_of)),
-            };
+            }
         } else {
-            action_spec_shown = g.action.as_ref().map(spec_of);
-        }
+            g.action.as_ref().map(spec_of)
+        };
 
         // Action.
         let row = hbox(8);

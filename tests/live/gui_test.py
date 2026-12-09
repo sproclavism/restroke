@@ -38,9 +38,14 @@ match = {{ class = "zen" }}
 
 [[gesture]]
 name = "Swipe right"
-command = "true"
+command = "touch {{tmp}}/right"
 strokes = [[0, 0.5, 1, 0.5]]
 override = {{ Zen = {{ key = "ctrl+tab" }} }}
+
+[[gesture]]
+name = "Almost right"
+command = "true"
+strokes = [[0, 0.55, 1, 0.5]]
 
 [[gesture]]
 name = "Reload"
@@ -154,6 +159,40 @@ def main():
         c = cfg()
         check("app deleted, its override removed",
               not c.get("app") and "override" not in gestures()["Swipe right"], json.dumps(gestures()["Swipe right"]))
+
+        # Test tab: strokes are reported and actions held back while it's open.
+        tabs = atspi.find(app, "page tab list")
+        Atspi.Selection.select_child(tabs, 1)
+        time.sleep(0.8)
+        draw_right(ui)
+        check("test tab reports the stroke", wait_for(lambda: "not run (test mode)" in atspi.texts(app), 5),
+              str(atspi.texts(app)[:40]))
+        labels = atspi.texts(app)
+        check("test tab shows the match", "✔" in labels and "Swipe right" in labels, str(labels[:40]))
+        check("no action while testing", not (s.tmp / "right").exists())
+        atspi.click(atspi.find(app, "button", name_is="Find similar gestures"))
+        labels = atspi.texts(app)
+        check("similar gestures are found", any("Almost right" in t for t in labels) and "vs" in labels, str(labels[-20:]))
+        screenshot("test-tab")
+        Atspi.Selection.select_child(tabs, 0)
+        time.sleep(0.8)
+        draw_right(ui)
+        check("actions run again after leaving the tab", wait_for(lambda: (s.tmp / "right").exists(), 5))
+
+        # Settings tab: change the minimum score.
+        Atspi.Selection.select_child(tabs, 2)
+        time.sleep(0.8)
+        spins = atspi.find_all(app, "spin button")
+        score = next(n for n in spins if abs(Atspi.Value.get_current_value(n) - 0.7) < 1e-6)
+        Atspi.Value.set_current_value(score, 0.8)
+        time.sleep(0.2)
+        atspi.click(atspi.find_all(app, "button", name_is="Apply")[-1])
+        check("settings are saved", abs(cfg().get("settings", {}).get("min_score", 0) - 0.8) < 1e-9,
+              str(cfg().get("settings")))
+        check("only the changed setting is written", "start_distance" not in cfg().get("settings", {}), str(cfg().get("settings")))
+        screenshot("settings-tab")
+        Atspi.Selection.select_child(tabs, 0)
+        time.sleep(0.5)
 
         # Edits from outside the GUI are picked up.
         with open(s.cfg, "a") as f:

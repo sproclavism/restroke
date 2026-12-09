@@ -203,6 +203,7 @@ impl Daemon {
         self.watchers.retain(|(tx, _)| !tx.is_closed());
         let dry_run = self.watchers.iter().any(|(_, dry)| *dry);
         let mut report = self.report_base(device, "");
+        report.points = points.clone();
         report.candidates = ranked
             .iter()
             .take(5)
