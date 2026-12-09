@@ -9,6 +9,7 @@ pub mod daemon;
 pub mod devices;
 pub mod hyprland;
 pub mod ipc;
+pub mod mouse;
 pub mod stroke;
 pub mod tracker;
 

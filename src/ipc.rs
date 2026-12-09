@@ -46,6 +46,10 @@ impl Response {
 pub type Incoming = (Request, oneshot::Sender<Response>);
 
 pub fn socket_path() -> PathBuf {
+    // Override for tests, so a test daemon can run next to the real one.
+    if let Some(p) = std::env::var_os("RESTROKE_SOCKET") {
+        return PathBuf::from(p);
+    }
     let dir = std::env::var_os("XDG_RUNTIME_DIR")
         .map(PathBuf::from)
         .unwrap_or_else(std::env::temp_dir);

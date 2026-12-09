@@ -26,6 +26,9 @@ HERE = Path(__file__).resolve().parent
 FAKE_NAME = "fake-test-mouse"
 
 tmp = Path(tempfile.mkdtemp(prefix="restroke-live-"))
+# Own control socket, so the test can run next to a real restroke daemon.
+SOCKET = tmp / "restroke.sock"
+os.environ["RESTROKE_SOCKET"] = str(SOCKET)
 cfg = tmp / "config.toml"
 cfg.write_text(f"""
 [settings]
@@ -225,7 +228,7 @@ def main():
         daemon.send_signal(signal.SIGINT)
         daemon.wait(timeout=5)
         check("daemon exits cleanly on SIGINT", daemon.returncode == 0)
-        check("control socket removed", not Path(os.environ["XDG_RUNTIME_DIR"], "restroke.sock").exists())
+        check("control socket removed", not SOCKET.exists())
         daemon = None
         listener.lines_since_mark()
         click(ui, e.BTN_LEFT); settle()
