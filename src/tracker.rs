@@ -126,6 +126,14 @@ impl Tracker {
         matches!(self.state, State::Idle)
     }
 
+    /// The stroke being drawn right now (raw device units), for the trail.
+    pub fn live_points(&self) -> Option<&[(f64, f64)]> {
+        match &self.state {
+            State::Drawing { points, aborted: false, .. } => Some(points),
+            _ => None,
+        }
+    }
+
     /// When [`Tracker::on_timeout`] should be called, if at all.
     pub fn deadline(&self) -> Option<Instant> {
         match self.state {

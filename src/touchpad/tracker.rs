@@ -255,6 +255,14 @@ impl TpTracker {
         (x as f64 / self.geo.res_x, y as f64 / self.geo.res_y)
     }
 
+    /// The stroke being drawn right now (millimetres), for the trail.
+    pub fn live_points(&self) -> Option<&[(f64, f64)]> {
+        match &self.state {
+            State::Drawing { points, aborted: false } => Some(points),
+            _ => None,
+        }
+    }
+
     pub fn deadline(&self) -> Option<Instant> {
         match &self.state {
             State::Probe { start, .. } => Some(*start + TAP_TIMEOUT),

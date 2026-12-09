@@ -12,6 +12,7 @@ use tokio::sync::{mpsc, watch};
 
 use crate::devices::{DeviceEvent, ENODEV, MIRROR_SETTLE, NAME_PREFIX};
 use crate::tracker::{Output, Tracker, TrackerConfig};
+use crate::trail::{Trail, TrailFeed, Units};
 
 fn build_mirror(dev: &Device) -> io::Result<VirtualDevice> {
     let mut name = format!("{NAME_PREFIX} {}", dev.name().unwrap_or("mouse"));
@@ -41,6 +42,7 @@ pub async fn run(
     mut cfg: watch::Receiver<TrackerConfig>,
     events: mpsc::UnboundedSender<DeviceEvent>,
     mut shutdown: watch::Receiver<bool>,
+    trail: Trail,
 ) {
     let name = dev.name().unwrap_or("?").to_string();
     let result = async {
@@ -55,6 +57,7 @@ pub async fn run(
         let mut tracker = Tracker::new(cfg.borrow_and_update().clone());
         let mut frame = Vec::new();
         let mut out = Vec::new();
+        let mut feed = TrailFeed::default();
         let far_future = tokio::time::Instant::now() + std::time::Duration::from_secs(86400 * 365);
 
         let res: Result<()> = loop {
@@ -92,6 +95,7 @@ pub async fn run(
                     }
                 }
             }
+            feed.update(&trail, tracker.live_points(), Units::MouseCounts);
             if let Some(e) = failed {
                 break Err(anyhow::Error::from(e).context("writing to virtual mirror"));
             }

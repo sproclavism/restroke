@@ -17,6 +17,7 @@ use tokio::task::JoinHandle;
 use crate::config::DeviceFilter;
 use crate::touchpad::tracker::TpConfig;
 use crate::tracker::TrackerConfig;
+use crate::trail::Trail;
 
 /// Prefix of our own virtual devices, so we never grab them.
 pub const NAME_PREFIX: &str = "restroke";
@@ -110,6 +111,7 @@ pub struct DeviceManager {
     touchpad: Option<watch::Receiver<TpConfig>>,
     events: mpsc::UnboundedSender<DeviceEvent>,
     shutdown: watch::Receiver<bool>,
+    trail: Trail,
     tasks: HashMap<PathBuf, JoinHandle<()>>,
 }
 
@@ -120,8 +122,9 @@ impl DeviceManager {
         touchpad: Option<watch::Receiver<TpConfig>>,
         events: mpsc::UnboundedSender<DeviceEvent>,
         shutdown: watch::Receiver<bool>,
+        trail: Trail,
     ) -> DeviceManager {
-        DeviceManager { filter, cfg, touchpad, events, shutdown, tasks: HashMap::new() }
+        DeviceManager { filter, cfg, touchpad, events, shutdown, trail, tasks: HashMap::new() }
     }
 
     fn consider(&mut self, path: &Path) {
@@ -133,12 +136,13 @@ impl DeviceManager {
         // permissions; we retry on the following IN_ATTRIB event.
         let Ok(dev) = Device::open(path) else { return };
         let (path, events, shutdown) = (path.to_path_buf(), self.events.clone(), self.shutdown.clone());
+        let trail = self.trail.clone();
         let task = match (classify(&path, &dev, &self.filter), &self.touchpad) {
             (Verdict::Grab, _) => {
-                tokio::spawn(crate::mouse::run(path.clone(), dev, self.cfg.clone(), events, shutdown))
+                tokio::spawn(crate::mouse::run(path.clone(), dev, self.cfg.clone(), events, shutdown, trail))
             }
             (Verdict::Touchpad, Some(tp)) => {
-                tokio::spawn(crate::touchpad::device::run(path.clone(), dev, tp.clone(), events, shutdown))
+                tokio::spawn(crate::touchpad::device::run(path.clone(), dev, tp.clone(), events, shutdown, trail))
             }
             _ => return,
         };

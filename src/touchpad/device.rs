@@ -11,6 +11,7 @@ use tokio::sync::{mpsc, watch};
 
 use super::tracker::{Geometry, TpConfig, TpOutput, TpState, TpTracker};
 use crate::devices::{DeviceEvent, ENODEV, MIRROR_SETTLE, NAME_PREFIX};
+use crate::trail::{Trail, TrailFeed, Units};
 
 /// Name of the virtual touchpad: `restroke <name>`, plus "Touchpad" if the
 /// name doesn't say so already. Some touchpads share their name with other
@@ -82,6 +83,7 @@ pub async fn run(
     mut cfg: watch::Receiver<TpConfig>,
     events: mpsc::UnboundedSender<DeviceEvent>,
     mut shutdown: watch::Receiver<bool>,
+    trail: Trail,
 ) {
     let name = dev.name().unwrap_or("?").to_string();
     let result = async {
@@ -94,6 +96,7 @@ pub async fn run(
         let mut tracker = TpTracker::new(cfg.borrow_and_update().clone(), geo, initial);
         let mut frame = Vec::new();
         let mut out = Vec::new();
+        let mut feed = TrailFeed::default();
         let far_future = tokio::time::Instant::now() + std::time::Duration::from_secs(86400 * 365);
 
         let res: Result<()> = loop {
@@ -131,6 +134,7 @@ pub async fn run(
                     }
                 }
             }
+            feed.update(&trail, tracker.live_points(), Units::TouchpadMm);
             if let Some(e) = failed {
                 break Err(anyhow::Error::from(e).context("writing to virtual touchpad"));
             }

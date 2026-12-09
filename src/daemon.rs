@@ -13,6 +13,7 @@ use crate::config::{self, Config};
 use crate::devices::{DeviceEvent, DeviceManager};
 use crate::ipc::{self, Request, Response};
 use crate::stroke::Stroke;
+use crate::trail::{Trail, TrailEnd};
 use crate::{hyprland, log, vlog};
 
 struct Daemon {
@@ -20,6 +21,7 @@ struct Daemon {
     config: Config,
     cfg_tx: watch::Sender<crate::tracker::TrackerConfig>,
     tp_tx: watch::Sender<crate::touchpad::tracker::TpConfig>,
+    trail: Trail,
     injector: Injector,
     devices: BTreeMap<PathBuf, String>,
     recorder: Option<oneshot::Sender<Response>>,
@@ -40,7 +42,9 @@ pub async fn run(config_path: &Path, exit_after: Option<Duration>) -> Result<()>
 
     let (tp_tx, tp_rx) = watch::channel(config.touchpad_tracker.clone());
     let touchpad = config.touchpad.enabled.then_some(tp_rx);
-    let manager = DeviceManager::new(config.devices.clone(), cfg_rx, touchpad, dev_tx, shutdown_rx);
+    let trail = Trail::spawn(config.trail.clone());
+    let manager =
+        DeviceManager::new(config.devices.clone(), cfg_rx, touchpad, dev_tx, shutdown_rx, trail.clone());
     let manager = tokio::spawn(manager.run());
     tokio::spawn(ipc::serve(listener, ipc_tx));
 
@@ -56,6 +60,7 @@ pub async fn run(config_path: &Path, exit_after: Option<Duration>) -> Result<()>
         config,
         cfg_tx,
         tp_tx,
+        trail,
         injector,
         devices: BTreeMap::new(),
         recorder: None,
@@ -113,17 +118,22 @@ impl Daemon {
                 }
                 self.devices.remove(&path);
             }
-            DeviceEvent::Cancelled { name } => vlog!("{name}: gesture cancelled"),
+            DeviceEvent::Cancelled { name } => {
+                vlog!("{name}: gesture cancelled");
+                self.trail.end(TrailEnd::Cancelled);
+            }
             DeviceEvent::Stroke { name, points } => self.on_stroke(&name, &points).await,
         }
     }
 
     async fn on_stroke(&mut self, device: &str, raw: &[(f64, f64)]) {
-        let Some(points) = config::normalise_points(raw) else {
+        let Some((points, stroke)) =
+            config::normalise_points(raw).and_then(|p| Stroke::new(&p).map(|s| (p, s)))
+        else {
             vlog!("{device}: stroke too short");
+            self.trail.end(TrailEnd::Cancelled);
             return;
         };
-        let Some(stroke) = Stroke::new(&points) else { return };
 
         // A recorder whose CLI was interrupted no longer counts.
         if self.recorder.as_ref().is_some_and(|r| r.is_closed()) {
@@ -138,6 +148,9 @@ impl Daemon {
                 .collect();
             if reply.send(Response { points: Some(points), similar, ..Default::default() }).is_err() {
                 log!("recorder went away; stroke discarded");
+                self.trail.end(TrailEnd::Cancelled);
+            } else {
+                self.trail.end(TrailEnd::Matched);
             }
             return;
         }
@@ -154,12 +167,16 @@ impl Daemon {
         }
         match config::pick(&ranked, self.config.min_score) {
             Some(best) => {
+                self.trail.end(TrailEnd::Matched);
                 log!("{} ({:.2})", best.gesture.name, best.score);
                 if let Err(e) = self.injector.run(&best.gesture.action) {
                     log!("action of {} failed: {e}", best.gesture.name);
                 }
             }
-            None => vlog!("no gesture matched"),
+            None => {
+                self.trail.end(TrailEnd::NoMatch);
+                vlog!("no gesture matched");
+            }
         }
     }
 
@@ -207,6 +224,7 @@ impl Daemon {
                 }
                 let _ = self.cfg_tx.send(new.tracker.clone());
                 let _ = self.tp_tx.send(new.touchpad_tracker.clone());
+                self.trail.set_style(new.trail.clone());
                 self.config = new;
                 log!("reloaded {} gesture(s)", self.config.gestures.len());
                 Ok(self.config.gestures.len())

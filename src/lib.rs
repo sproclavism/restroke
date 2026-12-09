@@ -12,6 +12,7 @@ pub mod ipc;
 pub mod mouse;
 pub mod stroke;
 pub mod touchpad;
+pub mod trail;
 pub mod tracker;
 
 static VERBOSE: AtomicBool = AtomicBool::new(false);

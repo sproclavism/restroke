@@ -9,8 +9,8 @@ easystroke's stroke matcher (ported to Rust and checked against the original)
 and works below the compositor, so it runs on any compositor. On Hyprland it
 also supports app-specific gestures.
 
-**Status: early/alpha.** The core works and is covered by unit tests and an
-end-to-end test, but there is no settings GUI or on-screen trail yet.
+**Status: early/alpha.** The core works and is covered by unit tests and
+end-to-end tests, but there is no settings GUI yet.
 
 ## How it works
 
@@ -24,8 +24,10 @@ the gesture button is special:
   scroll: the press is replayed and everything passes through, so
   press-and-hold and dragging with the gesture button still work.
 - **Draw** (move more than `start_distance` while holding): it's a gesture.
-  The cursor stays put while you draw; on release the shape is matched
-  against your gestures and the best match above `min_score` runs.
+  The cursor stays put while you draw and a trail shows the shape instead;
+  on release the shape is matched against your gestures, the trail briefly
+  turns green (match) or red (no match), and the best match above
+  `min_score` runs.
 - Pressing another button mid-gesture cancels it.
 
 Touchpads, keyboards and virtual devices are never taken over. If restroke
@@ -122,6 +124,9 @@ allow_virtual = []         # virtual mice are skipped unless listed here
 [touchpad]                 # optional, see "Touchpad" below
 enabled = false
 
+[trail]                    # see "Trail" below
+enabled = true
+
 [[gesture]]
 name = "Back"
 key = "alt+left"           # or: command = "...", or: button = "..."
@@ -136,6 +141,30 @@ Key combinations use Linux key names (`ctrl`, `shift`, `alt`, `super`,
 `left`, `f5`, `a`, `volumeup`, `KEY_*`, ...). They are physical keys, so letters
 follow US QWERTY positions; your compositor applies your layout. To type text
 or use layout-dependent shortcuts, use a command such as `wtype`.
+
+## Trail
+
+While you draw, the shape is drawn on screen, starting at the cursor. On
+release it turns green (a gesture matched) or red (nothing matched) and fades
+out. It's on by default:
+
+```toml
+[trail]
+enabled = true
+color = "#3daee9"          # while drawing (#rrggbb or #rrggbbaa)
+matched_color = "#4caf50"
+unmatched_color = "#e5534b"
+width = 4.0                # logical pixels
+scale = 1.0                # how large the trail is drawn relative to your movement
+fade_ms = 350
+```
+
+The trail is a transparent overlay that only exists while you draw and lets
+all clicks through. It needs a compositor with the layer-shell protocol
+(Hyprland, Sway, KDE, ...); without it restroke works as before, just without a
+trail. On Hyprland it appears at the cursor on the right monitor; elsewhere
+it's centred on the first monitor. It runs separately from input handling, so
+it can never slow down or block your mouse.
 
 ## Touchpad (optional)
 
@@ -199,7 +228,7 @@ app-specific gestures need.
 
 ## Known limitations
 
-- The cursor doesn't move while you draw, and there's no on-screen trail yet.
+- The cursor doesn't move while you draw (the trail shows the shape instead).
 - Changes to `[devices]` and turning the touchpad on/off need a restart.
 - Hyprland applies per-device settings by device name; grabbed devices show up
   as `restroke <name>` (`hyprctl devices`). Per-device settings such as
@@ -220,7 +249,9 @@ receives. `mouse_test.py` covers clicks, scrolling, gestures, hold, cancel,
 recording, hot-plugging and clean shutdown. `touchpad_test.py` first checks a
 fake touchpad without restroke as a baseline, then with it: pointer speed,
 taps, scrolling, tap-and-drag, the tap-then-draw gesture, and that the virtual
-touchpad stays in sync after gestures. They need the udev rules above and
+touchpad stays in sync after gestures. `trail_test.py` checks the trail with
+screenshots: it appears at the cursor on the right monitor, grows, turns
+green/red, lets clicks through and disappears. They need the udev rules above and
 a Hyprland session, and the mouse must not be moved while they run.
 
 `tests/reference/` contains easystroke's original `stroke.c` and the scripts

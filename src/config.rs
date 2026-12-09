@@ -14,6 +14,7 @@ use serde::Deserialize;
 use crate::stroke::{self, Stroke};
 use crate::touchpad::TouchpadSettings;
 use crate::touchpad::tracker::TpConfig;
+use crate::trail::{TrailSettings, TrailStyle};
 use crate::tracker::TrackerConfig;
 
 /// Number of points strokes are resampled to before storing/matching.
@@ -28,6 +29,8 @@ struct RawConfig {
     devices: DeviceFilter,
     #[serde(default)]
     touchpad: TouchpadSettings,
+    #[serde(default)]
+    trail: TrailSettings,
     #[serde(default, rename = "gesture")]
     gestures: Vec<RawGesture>,
 }
@@ -115,6 +118,7 @@ pub struct Config {
     pub touchpad: TouchpadSettings,
     /// Validated touchpad tracker settings (also when disabled).
     pub touchpad_tracker: TpConfig,
+    pub trail: TrailStyle,
     pub gestures: Vec<Gesture>,
 }
 
@@ -175,12 +179,14 @@ impl Config {
             gestures.push(Gesture { name: g.name, app: g.app, action, strokes });
         }
         let touchpad_tracker = raw.touchpad.tp_config().context("[touchpad]")?;
+        let trail = raw.trail.style().context("[trail]")?;
         Ok(Config {
             tracker,
             min_score: s.min_score,
             devices: raw.devices,
             touchpad: raw.touchpad,
             touchpad_tracker,
+            trail,
             gestures,
         })
     }
@@ -300,7 +306,7 @@ pub fn pick<'a>(ranked: &'a [Ranked<'a>], min_score: f64) -> Option<&'a Ranked<'
         .or_else(|| ranked.iter().find(ok))
 }
 
-pub const DEFAULT_CONFIG: &str = r#"# restroke configuration — easystroke-style mouse gestures.
+pub const DEFAULT_CONFIG: &str = r##"# restroke configuration — easystroke-style mouse gestures.
 #
 # Hold the gesture button, draw a shape, release. A short click (or holding
 # still for hold_timeout_ms) behaves like a normal click/drag instead.
@@ -326,6 +332,17 @@ include = []
 exclude = []
 # Virtual mice (e.g. from other remappers) are skipped unless listed here.
 allow_virtual = []
+
+[trail]
+# Draw the gesture on screen while you draw it; on release it briefly turns
+# green (matched) or red (no match) and fades out.
+enabled = true
+color = "#3daee9"
+matched_color = "#4caf50"
+unmatched_color = "#e5534b"
+width = 4.0        # logical pixels
+scale = 1.0        # how large the trail is drawn relative to your movement
+fade_ms = 350
 
 [touchpad]
 # Touchpad gestures: tap with `tap_fingers` fingers (2 = the right-click tap),
@@ -368,7 +385,7 @@ strokes = [[0.5, 1, 0.5, 0]]
 name = "Swipe down"
 command = "notify-send restroke 'swipe down'"
 strokes = [[0.5, 0, 0.5, 1]]
-"#;
+"##;
 
 pub fn write_default(path: &Path) -> Result<()> {
     if let Some(dir) = path.parent() {
