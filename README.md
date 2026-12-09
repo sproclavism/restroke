@@ -177,6 +177,12 @@ that's until the finger has moved about a millimetre. Behaviour:
 Gestures are shared between mouse and touchpad (strokes are normalised for
 size), and `restroke record` works with either.
 
+The virtual touchpad is called `restroke <name> Touchpad`. Compositor settings
+for the touchpad that are tied to its name (e.g. Hyprland's per-device
+`sensitivity`) need a second entry for that name, which `hyprctl devices`
+shows, e.g. `restroke-syna30be:00-06cb:ce09-touchpad`. Otherwise the global
+settings apply and the pointer may feel faster or slower.
+
 ## Autostart
 
 With Hyprland, start it with the session (Lua config):

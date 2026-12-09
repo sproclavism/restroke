@@ -12,14 +12,28 @@ use tokio::sync::{mpsc, watch};
 use super::tracker::{Geometry, TpConfig, TpOutput, TpState, TpTracker};
 use crate::devices::{DeviceEvent, ENODEV, MIRROR_SETTLE, NAME_PREFIX};
 
+/// Name of the virtual touchpad: `restroke <name>`, plus "Touchpad" if the
+/// name doesn't say so already. Some touchpads share their name with other
+/// nodes of the same chip (e.g. a TrackPoint), which makes compositors number
+/// them (`...-2`); the suffix keeps the touchpad's name unique and stable, so
+/// per-device settings can refer to it.
+pub fn mirror_name(name: Option<&str>) -> String {
+    let name = name.unwrap_or("touchpad");
+    let mut out = format!("{NAME_PREFIX} {name}");
+    if !name.to_lowercase().contains("touchpad") {
+        out.push_str(" Touchpad");
+    }
+    while out.len() > 79 {
+        out.pop();
+    }
+    out
+}
+
 /// Creates a virtual touchpad with the same axes (ranges, resolution),
 /// buttons and properties, and returns it with its initial state and the
 /// touchpad's resolution. MSC_TIMESTAMP is deliberately not mirrored.
 fn build_mirror(dev: &Device) -> io::Result<(VirtualDevice, TpState, Geometry)> {
-    let mut name = format!("{NAME_PREFIX} {}", dev.name().unwrap_or("touchpad"));
-    while name.len() > 79 {
-        name.pop();
-    }
+    let name = mirror_name(dev.name());
     let absinfo: Vec<_> = dev.get_absinfo()?.collect();
     let info = |code: AbsoluteAxisCode| absinfo.iter().find(|(c, _)| *c == code).map(|(_, i)| *i);
 
@@ -130,4 +144,17 @@ pub async fn run(
         name,
         error: result.err().map(|e| format!("{e:#}")),
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::mirror_name;
+
+    #[test]
+    fn mirror_names() {
+        assert_eq!(mirror_name(Some("SYNA30BE:00 06CB:CE09")), "restroke SYNA30BE:00 06CB:CE09 Touchpad");
+        assert_eq!(mirror_name(Some("ELAN0001:00 04F3:3140 Touchpad")), "restroke ELAN0001:00 04F3:3140 Touchpad");
+        assert_eq!(mirror_name(Some("fake-test-touchpad")), "restroke fake-test-touchpad");
+        assert!(mirror_name(Some(&"x".repeat(200))).len() <= 79);
+    }
 }
