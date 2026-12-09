@@ -301,6 +301,34 @@ for the touchpad that are tied to its name (e.g. Hyprland's per-device
 shows, e.g. `restroke-syna30be:00-06cb:ce09-touchpad`. Otherwise the global
 settings apply and the pointer may feel faster or slower.
 
+## Importing from easystroke
+
+Your easystroke gestures, groups, applications and exceptions can be imported
+in two steps: a small C++ tool exports easystroke's database as JSON (see
+[tools/easystroke-export](tools/easystroke-export/README.md) for building it),
+then restroke adds it to your config:
+
+```sh
+tools/easystroke-export/easystroke-export \
+    ~/.easystroke/actions-0.5.6 ~/.easystroke/preferences-0.5.5 > easystroke.json
+restroke import-easystroke easystroke.json --dry-run   # see what would be added
+restroke import-easystroke easystroke.json             # add it
+```
+
+The import is *added* at the end of your config, after a backup
+(`config.toml.before-import-<date>`), and only if the result is a valid config.
+Easystroke's tree maps directly onto [window targeting](#window-targeting):
+groups become `[[group]]`, applications `[[app]]` (matched on their old window
+class), per-group/app changes become `override`s, deleted gestures `"off"`,
+and exceptions `gestures = false` or `gesture_button`. Actions are kept as they
+are: commands stay commands, even ones using X11 tools such as `xdotool`
+(which only work for X11 apps), keys become key combinations, and text
+becomes a `wtype` command. Actions without an equivalent are imported as
+disabled gestures with a comment.
+
+Window classes from X11 often differ on Wayland (e.g. Firefox was
+`Navigator`, now `firefox`); adjust the `match` of imported apps where needed.
+
 ## Autostart
 
 With Hyprland, start it with the session (Lua config):
