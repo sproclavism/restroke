@@ -272,6 +272,10 @@ impl Daemon {
         let (req, reply) = reply;
         let resp = match req {
             Request::Watch { .. } => Response::error("watching needs a streaming connection"),
+            Request::Window => {
+                let w = self.window.borrow().clone();
+                Response { window: Some((w.class, w.title)), ..Default::default() }
+            }
             Request::Record => {
                 if let Some(old) = self.recorder.replace(reply) {
                     let _ = old.send(Response::error("another recording was started"));

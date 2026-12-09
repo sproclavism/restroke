@@ -18,6 +18,8 @@ pub enum Request {
     Record,
     Reload,
     Status,
+    /// The window under the pointer (class and title).
+    Window,
     /// Stream a report for every stroke (`restroke test`). With `dry_run`,
     /// no actions run while this connection is open.
     Watch { dry_run: bool },
@@ -67,6 +69,9 @@ pub struct Response {
     pub message: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub report: Option<StrokeReport>,
+    /// For `Window`: (class, title).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub window: Option<(String, String)>,
 }
 
 impl Response {

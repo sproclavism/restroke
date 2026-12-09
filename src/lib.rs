@@ -5,6 +5,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 pub mod actions;
 pub mod config;
+pub mod config_edit;
 pub mod daemon;
 pub mod devices;
 pub mod hyprland;
