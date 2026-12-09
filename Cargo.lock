@@ -345,6 +345,7 @@ dependencies = [
  "anyhow",
  "clap",
  "evdev",
+ "futures-util",
  "inotify",
  "serde",
  "serde_json",
