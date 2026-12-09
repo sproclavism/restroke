@@ -1,0 +1,124 @@
+//! The GUI's view of the config: the file, the parsed config, the editor
+//! for changes, and the undo history.
+
+use std::path::PathBuf;
+
+use anyhow::Result;
+use restroke::config::Config;
+use restroke::config_edit::Editor;
+use restroke::scopes::ScopeId;
+
+/// What's selected in the tree.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Sel {
+    Global,
+    Scope(String),
+}
+
+pub struct Model {
+    pub path: PathBuf,
+    /// File contents as last read or written by us.
+    pub text: String,
+    pub editor: Editor,
+    /// `None` if the file is currently invalid (see `error`).
+    pub config: Option<Config>,
+    pub error: Option<String>,
+    /// File contents before each change of this session.
+    pub undo: Vec<String>,
+    pub sel: Sel,
+    pub gesture: Option<usize>,
+    pub collapsed: std::collections::HashSet<String>,
+}
+
+impl Model {
+    pub fn load(path: PathBuf) -> Model {
+        let text = std::fs::read_to_string(&path).unwrap_or_default();
+        let mut m = Model {
+            path,
+            text: String::new(),
+            editor: Editor::parse("").expect("empty document"),
+            config: None,
+            error: None,
+            undo: Vec::new(),
+            sel: Sel::Global,
+            gesture: None,
+            collapsed: Default::default(),
+        };
+        m.set_text(text);
+        m
+    }
+
+    fn set_text(&mut self, text: String) {
+        match Editor::parse(&text).and_then(|e| e.validate().map(|c| (e, c))) {
+            Ok((editor, config)) => {
+                self.editor = editor;
+                self.config = Some(config);
+                self.error = None;
+            }
+            Err(e) => {
+                self.config = None;
+                self.error = Some(format!("{e:#}"));
+            }
+        }
+        self.text = text;
+        // Keep the selection only if it still exists.
+        if let (Sel::Scope(name), Some(c)) = (&self.sel, &self.config)
+            && c.scopes.find(name).is_none()
+        {
+            self.sel = Sel::Global;
+        }
+        if let (Some(i), Some(c)) = (self.gesture, &self.config)
+            && i >= c.gestures.len()
+        {
+            self.gesture = None;
+        }
+    }
+
+    /// Re-reads the file if someone else changed it; returns whether it did.
+    pub fn reload_if_changed(&mut self) -> bool {
+        let Ok(text) = std::fs::read_to_string(&self.path) else { return false };
+        if text == self.text {
+            return false;
+        }
+        self.set_text(text);
+        true
+    }
+
+    /// Applies a change: on a copy of the editor, written only if valid.
+    pub fn apply(&mut self, change: impl FnOnce(&mut Editor) -> Result<()>) -> Result<()> {
+        if self.config.is_none() {
+            anyhow::bail!("the config file has an error; fix it first");
+        }
+        let mut editor = self.editor.clone();
+        change(&mut editor)?;
+        let config = editor.save(&self.path)?;
+        self.undo.push(std::mem::replace(&mut self.text, editor.text()));
+        self.editor = editor;
+        self.config = Some(config);
+        Ok(())
+    }
+
+    /// Restores the file as it was before the last change.
+    pub fn undo(&mut self) -> Result<()> {
+        let Some(prev) = self.undo.pop() else { return Ok(()) };
+        std::fs::write(&self.path, &prev)?;
+        self.set_text(prev);
+        Ok(())
+    }
+
+    pub fn scope_id(&self) -> Option<ScopeId> {
+        match (&self.sel, &self.config) {
+            (Sel::Scope(name), Some(c)) => c.scopes.find(name),
+            _ => None,
+        }
+    }
+
+    /// The selection's chain (itself and enclosing groups), as for a window
+    /// inside it.
+    pub fn chain(&self) -> Vec<ScopeId> {
+        match (self.scope_id(), &self.config) {
+            (Some(id), Some(c)) => c.scopes.ancestry(id),
+            _ => Vec::new(),
+        }
+    }
+}

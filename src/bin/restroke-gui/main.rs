@@ -1,0 +1,160 @@
+//! `restroke-gui`: the settings window. See docs/gui-plan.md.
+
+mod client;
+mod gestures;
+mod model;
+mod thumb;
+
+use std::cell::RefCell;
+use std::path::PathBuf;
+use std::rc::Rc;
+
+use gtk::prelude::*;
+use gtk::{Orientation, gdk, gio, glib};
+
+use gestures::GesturesTab;
+use model::Model;
+
+const CSS: &str = r#"
+.heading { font-weight: bold; }
+.error { color: #e5534b; }
+.warning { color: #d29922; }
+.tree-toggle { min-width: 18px; min-height: 18px; padding: 0 2px; }
+.topbar { padding: 6px 10px; }
+"#;
+
+fn config_path() -> PathBuf {
+    let mut args = std::env::args().skip(1);
+    while let Some(a) = args.next() {
+        if a == "--config" || a == "-c" {
+            if let Some(p) = args.next() {
+                return PathBuf::from(p);
+            }
+        }
+    }
+    restroke::config::default_path()
+}
+
+fn build(app: &gtk::Application) {
+    let path = config_path();
+    if !path.exists() {
+        let _ = restroke::config::write_default(&path);
+    }
+    let model = Rc::new(RefCell::new(Model::load(path.clone())));
+
+    let provider = gtk::CssProvider::new();
+    provider.load_from_string(CSS);
+    if let Some(display) = gdk::Display::default() {
+        gtk::style_context_add_provider_for_display(&display, &provider, gtk::STYLE_PROVIDER_PRIORITY_APPLICATION);
+    }
+
+    // Top bar: daemon status, undo, reload.
+    let status = gtk::Label::new(Some("…"));
+    status.set_xalign(0.0);
+    status.set_hexpand(true);
+    let file = gtk::Label::new(Some(&path.display().to_string()));
+    file.add_css_class("dim-label");
+    file.set_ellipsize(gtk::pango::EllipsizeMode::Start);
+    let undo = gtk::Button::with_label("Undo");
+    undo.set_sensitive(false);
+    undo.set_tooltip_text(Some("Undo the last change of this session"));
+    let reload = gtk::Button::with_label("Reload daemon");
+    let top = gtk::Box::new(Orientation::Horizontal, 10);
+    top.add_css_class("topbar");
+    top.append(&status);
+    top.append(&file);
+    top.append(&undo);
+    top.append(&reload);
+
+    let gestures = GesturesTab::new(model.clone());
+    let notebook = gtk::Notebook::new();
+    notebook.append_page(&gestures.root, Some(&gtk::Label::new(Some("Gestures"))));
+    let soon = |what: &str| {
+        let l = gtk::Label::new(Some(&format!("{what} - coming in the next step.")));
+        l.add_css_class("dim-label");
+        l
+    };
+    notebook.append_page(&soon("Test"), Some(&gtk::Label::new(Some("Test"))));
+    notebook.append_page(&soon("Settings"), Some(&gtk::Label::new(Some("Settings"))));
+
+    let content = gtk::Box::new(Orientation::Vertical, 0);
+    content.append(&top);
+    content.append(&notebook);
+    notebook.set_vexpand(true);
+
+    let window = gtk::ApplicationWindow::builder()
+        .application(app)
+        .title("restroke")
+        .default_width(1100)
+        .default_height(760)
+        .child(&content)
+        .build();
+
+    // Undo button state follows the model's history.
+    let (m, u) = (model.clone(), undo.clone());
+    *gestures.on_change.borrow_mut() = Some(Box::new(move || u.set_sensitive(!m.borrow().undo.is_empty())));
+    let (m, g, u) = (model.clone(), gestures.clone(), undo.clone());
+    undo.connect_clicked(move |_| {
+        let res = m.borrow_mut().undo();
+        match res {
+            Ok(()) => {
+                g.say("Undone");
+                gestures::reload_daemon();
+            }
+            Err(e) => g.error(&format!("Undo failed: {e:#}")),
+        }
+        u.set_sensitive(!m.borrow().undo.is_empty());
+        g.refresh();
+    });
+    let g = gestures.clone();
+    reload.connect_clicked(move |_| {
+        let g = g.clone();
+        glib::spawn_future_local(async move {
+            match gio::spawn_blocking(client::reload).await {
+                Ok(Ok(msg)) => g.say(&msg),
+                Ok(Err(e)) => g.error(&format!("{e:#}")),
+                Err(_) => {}
+            }
+        });
+    });
+
+    // Every couple of seconds: pick up external edits, show daemon status.
+    let tick = {
+        let (m, g, status) = (model.clone(), gestures.clone(), status.clone());
+        move || {
+            if m.borrow_mut().reload_if_changed() {
+                g.say("The config file was changed outside the GUI; reloaded it");
+                g.refresh();
+            }
+            let status = status.clone();
+            glib::spawn_future_local(async move {
+                let running = gio::spawn_blocking(client::is_running).await.unwrap_or(false);
+                status.set_text(if running {
+                    "● restroke is running"
+                } else {
+                    "○ restroke isn't running: editing works, recording needs `restroke run`"
+                });
+            });
+        }
+    };
+    tick();
+    glib::timeout_add_local(gestures::RELOAD_INTERVAL, move || {
+        tick();
+        glib::ControlFlow::Continue
+    });
+
+    window.present();
+}
+
+fn main() -> glib::ExitCode {
+    let app = gtk::Application::builder()
+        .application_id("io.github.restroke.Settings")
+        .flags(gio::ApplicationFlags::NON_UNIQUE | gio::ApplicationFlags::HANDLES_COMMAND_LINE)
+        .build();
+    app.connect_command_line(|app, _| {
+        app.activate();
+        glib::ExitCode::SUCCESS
+    });
+    app.connect_activate(build);
+    app.run()
+}

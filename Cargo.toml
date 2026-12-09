@@ -9,6 +9,7 @@ anyhow = "1"
 clap = { version = "4", features = ["derive"] }
 evdev = { version = "0.13", features = ["tokio"] }
 futures-util = { version = "0.3", default-features = false }
+gtk = { version = "0.11", package = "gtk4", features = ["v4_14"], optional = true }
 inotify = "0.11"
 regex = "1"
 serde = { version = "1", features = ["derive"] }
@@ -21,3 +22,15 @@ toml_edit = "0.25"
 wayland-client = { version = "0.31", default-features = false }
 wayland-protocols = { version = "0.32", features = ["client"] }
 xkbcommon = "0.9"
+
+[features]
+gui = ["dep:gtk"]
+
+[[bin]]
+name = "restroke"
+path = "src/main.rs"
+
+[[bin]]
+name = "restroke-gui"
+path = "src/bin/restroke-gui/main.rs"
+required-features = ["gui"]
