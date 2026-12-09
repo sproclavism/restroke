@@ -417,9 +417,23 @@ pub fn add_stroke(
     Ok(true)
 }
 
-/// One stroke per line, so recorded gestures stay readable.
+/// One stroke per line (wrapped every 8 points), so recorded gestures stay
+/// readable.
 fn format_strokes(strokes: &mut toml_edit::Array) {
     for v in strokes.iter_mut() {
+        if let Some(inner) = v.as_array_mut() {
+            for (i, x) in inner.iter_mut().enumerate() {
+                let prefix = match i {
+                    0 => "",
+                    i if i % 16 == 0 => "\n        ",
+                    _ => " ",
+                };
+                x.decor_mut().set_prefix(prefix);
+                x.decor_mut().set_suffix("");
+            }
+            inner.set_trailing("");
+            inner.set_trailing_comma(false);
+        }
         v.decor_mut().set_prefix("\n    ");
         v.decor_mut().set_suffix("");
     }
@@ -532,6 +546,9 @@ mod tests {
 
         let text = std::fs::read_to_string(&path).unwrap();
         assert!(text.contains("# restroke configuration"), "comments kept");
+        if std::env::var_os("SHOW_CONFIG").is_some() {
+            println!("{text}");
+        }
         let c = Config::parse(&text).unwrap();
         let back = c.gestures.iter().find(|g| g.name == "Back").unwrap();
         assert_eq!(back.strokes.len(), 2);

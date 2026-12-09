@@ -127,6 +127,10 @@ async fn run_device(
     let name = dev.name().unwrap_or("?").to_string();
     let result = async {
         let mut mirror = build_mirror(&dev).context("creating virtual mirror (uinput)")?;
+        // Give udev and the compositor time to pick up the mirror before we
+        // grab: until then the mouse keeps working directly, whereas events
+        // sent to a mirror nobody listens to yet would be lost.
+        tokio::time::sleep(MIRROR_SETTLE).await;
         dev.grab().context("grabbing device")?;
         let _ = events.send(DeviceEvent::Added { path: path.clone(), name: name.clone() });
         let mut stream = dev.into_event_stream()?;
@@ -187,6 +191,9 @@ async fn run_device(
 
 /// The device was unplugged.
 const ENODEV: i32 = 19;
+
+/// How long a new mirror device gets to be set up before we grab the mouse.
+const MIRROR_SETTLE: std::time::Duration = std::time::Duration::from_millis(500);
 
 /// Watches `/dev/input` and runs a task per grabbed mouse.
 pub struct DeviceManager {

@@ -1,0 +1,173 @@
+# restroke
+
+Easystroke-style mouse gestures for Wayland: hold a mouse button, draw a
+shape, release — and a command, key combination or click runs.
+
+restroke is a successor to [easystroke](https://github.com/thjaeger/easystroke),
+which stopped working on Wayland because it relied on X11 grabs. It reuses
+easystroke's stroke matcher (ported to Rust and checked against the original)
+and works below the compositor, so it runs on any compositor. On Hyprland it
+also supports app-specific gestures.
+
+**Status: early/alpha.** The core works and is covered by unit tests and an
+end-to-end test, but there is no settings GUI or on-screen trail yet.
+
+## How it works
+
+restroke takes exclusive control of your mice (an evdev grab) and passes
+their events on, unchanged, through a virtual "mirror" mouse per device. Only
+the gesture button is special:
+
+- **Click** (release before moving): the click is replayed exactly, so
+  normal clicks and context menus keep working.
+- **Hold still** for `hold_timeout_ms` (250 ms), or press another button or
+  scroll: the press is replayed and everything passes through, so
+  press-and-hold and dragging with the gesture button still work.
+- **Draw** (move more than `start_distance` while holding): it's a gesture.
+  The cursor stays put while you draw; on release the shape is matched
+  against your gestures and the best match above `min_score` runs.
+- Pressing another button mid-gesture cancels it.
+
+Touchpads, keyboards and virtual devices are never taken over. If restroke
+exits or crashes, the kernel releases the grab and your mouse works normally
+again right away.
+
+## Install
+
+Requires Linux and a Rust toolchain (`sudo pacman -S rustup && rustup default stable`).
+
+```sh
+cargo install --path .        # installs ~/.cargo/bin/restroke
+```
+
+### Permissions (one-time)
+
+restroke needs to read your mice and create virtual input devices. The
+included udev rule grants exactly that to the user logged in at the
+seat, without joining the `input` group (which would also expose every
+keyboard):
+
+```sh
+sudo cp contrib/70-restroke.rules /etc/udev/rules.d/
+sudo udevadm control --reload && sudo udevadm trigger
+```
+
+Check what restroke would take over:
+
+```sh
+restroke devices
+```
+
+Mice marked `GRAB` will be taken over. Use `[devices] exclude` in the config
+to leave specific ones alone (e.g. a laptop TrackPoint).
+
+## First run
+
+The first run writes a default config, `~/.config/restroke/config.toml`. Its
+example gestures are four straight swipes (left/right/up/down) that just
+show a notification. Run in the foreground, with a safety timer:
+
+```sh
+restroke run --verbose --exit-after 120
+```
+
+Hold the **right** mouse button and swipe; with `--verbose` every stroke is
+logged with its best matches and scores. Normal right-clicks keep working.
+If anything ever goes wrong, `Ctrl-C` (or `pkill restroke` from another
+terminal) gives you your mouse back immediately.
+
+## Recording gestures
+
+While the daemon is running:
+
+```sh
+restroke record "Back" --key alt+left
+restroke record "Terminal" --command ghostty
+restroke record "Paste" --button middle
+restroke record "Close tab" --key ctrl+w --app zen     # only in this app
+restroke record "Back"                                  # add another variant
+```
+
+After you start `record`, draw the gesture once. It's saved to the config and
+the daemon reloads. If the new stroke looks like an existing gesture, you get
+a warning. Draw a gesture the way you'll draw it later, and record extra
+variants of shapes you draw inconsistently.
+
+`--app` takes the Hyprland window class (`hyprctl activewindow`). An
+app-specific gesture wins over a global one in that app, so you can override
+a global shape per app.
+
+Other commands: `restroke list`, `restroke status`, `restroke reload` (after
+editing the config by hand; `SIGHUP` works too).
+
+## Configuration
+
+```toml
+[settings]
+gesture_button = "right"   # left | middle | right | side | extra | forward | back | BTN_*
+start_distance = 24        # raw mouse units to move before it counts as a gesture
+hold_timeout_ms = 250      # holding still this long = normal press/drag
+min_score = 0.7            # 0..1 match threshold (easystroke's default)
+
+[devices]
+include = []               # only mice whose name contains one of these (empty = all)
+exclude = []               # never these
+allow_virtual = []         # virtual mice are skipped unless listed here
+
+[[gesture]]
+name = "Back"
+key = "alt+left"           # or: command = "...", or: button = "..."
+app = "zen"                # optional: Hyprland window class
+strokes = [[0, 0.5, 1, 0.5]]   # one or more strokes: flat x, y, x, y, ... (y down)
+```
+
+Strokes are normalised for position and size, so you can also write simple
+shapes by hand: `[0, 0, 0, 1, 1, 1]` is an "L".
+
+Key combinations use Linux key names (`ctrl`, `shift`, `alt`, `super`,
+`left`, `f5`, `a`, `volumeup`, `KEY_*`, ...). They are physical keys, so letters
+follow US QWERTY positions; your compositor applies your layout. To type text
+or use layout-dependent shortcuts, use a command such as `wtype`.
+
+## Autostart
+
+With Hyprland, start it with the session (Lua config):
+
+```lua
+hl.on("hyprland.start", function()
+    hl.exec_cmd("~/.cargo/bin/restroke run")
+end)
+```
+
+or `exec-once = ~/.cargo/bin/restroke run` in `hyprland.conf`. Starting it from
+the compositor makes sure it inherits `HYPRLAND_INSTANCE_SIGNATURE`, which
+app-specific gestures need.
+
+## Known limitations
+
+- The cursor doesn't move while you draw, and there's no on-screen trail yet.
+- Changes to `[devices]` need a restart.
+- Hyprland applies per-device settings by device name; grabbed mice show up as
+  `restroke <name>` (`hyprctl devices`).
+- Unplugging a grabbed mouse prints a harmless `Failed to ungrab device` line
+  from the evdev library.
+
+## Development
+
+```sh
+cargo test                                         # unit tests + matcher vs. stroke.c
+cargo build && uv run --with evdev python tests/live/live_test.py
+```
+
+The live test drives the real daemon with a fake virtual mouse (your real mice
+are not touched) and checks clicks, scrolling, gestures, hold, cancel,
+recording, hot-plugging and clean shutdown against a small GTK window. It
+needs the udev rule above and a Hyprland session.
+
+`tests/reference/` contains easystroke's original `stroke.c` and the scripts
+that produce the fixtures `tests/stroke_reference.rs` compares against.
+
+## Credits
+
+The stroke matcher (`src/stroke.rs`) is a port of easystroke's `stroke.c`,
+Copyright (c) 2009 Thomas Jaeger, ISC license (see `tests/reference/stroke.c`).
