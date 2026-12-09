@@ -23,14 +23,15 @@ use smithay_client_toolkit::shell::wlr_layer::{
 use smithay_client_toolkit::shm::slot::{Buffer, SlotPool};
 use smithay_client_toolkit::shm::{Shm, ShmHandler};
 use smithay_client_toolkit::{delegate_registry, registry_handlers};
-use tiny_skia::{Color, LineCap, LineJoin, Paint, PathBuilder, PixmapMut, Stroke, Transform};
+use ab_glyph::FontVec;
+use tiny_skia::{Color, LineCap, LineJoin, Paint, PathBuilder, Pixmap, PixmapMut, PixmapPaint, Stroke, Transform};
 use wayland_client::globals::registry_queue_init;
 use wayland_client::protocol::{wl_output, wl_shm, wl_surface};
 use wayland_client::{Connection, QueueHandle};
 use wayland_protocols::wp::viewporter::client::wp_viewport::WpViewport;
 use wayland_protocols::wp::viewporter::client::wp_viewporter::WpViewporter;
 
-use super::{Mapping, Rgba, TrailCmd, TrailEnd, TrailStyle, Units, damage_rect, union_rect};
+use super::{Mapping, Rgba, TrailCmd, TrailEnd, TrailStyle, Units, damage_rect, label, union_rect};
 
 const TICK: Duration = Duration::from_millis(16);
 pub const NAMESPACE: &str = "restroke-trail";
@@ -64,6 +65,7 @@ pub fn run(rx: Channel<TrailCmd>, style: TrailStyle) -> Result<()> {
         active: None,
         ticking: false,
         exit: false,
+        font: None,
     };
     handle
         .insert_source(rx, |event, _, state: &mut Overlay| match event {
@@ -101,6 +103,9 @@ struct Active {
     /// Everything drawn so far, for redrawing while fading.
     drawn_rect: Option<(i32, i32, i32, i32)>,
     phase: Phase,
+    /// Gesture name to show, and its rendered label + position once drawn.
+    label: Option<String>,
+    label_img: Option<(Pixmap, (i32, i32))>,
 }
 
 struct Canvas {
@@ -131,12 +136,19 @@ struct Overlay {
     active: Option<Active>,
     ticking: bool,
     exit: bool,
+    /// Loaded on the first label; `Some(None)` if no font could be found.
+    font: Option<Option<FontVec>>,
 }
 
 impl Overlay {
     fn on_cmd(&mut self, cmd: TrailCmd) {
         match cmd {
-            TrailCmd::Style(style) => self.style = style,
+            TrailCmd::Style(style) => {
+                if style.font != self.style.font {
+                    self.font = None;
+                }
+                self.style = style;
+            }
             TrailCmd::Begin { points, units } => {
                 self.active = None;
                 if self.style.enabled
@@ -156,14 +168,29 @@ impl Overlay {
                 }
             }
             TrailCmd::End(how) => {
+                if self.active.is_none() {
+                    return;
+                }
+                let name = match &how {
+                    TrailEnd::Matched(name) if self.style.show_name && !name.is_empty() => Some(name.clone()),
+                    _ => None,
+                };
+                if name.is_some() && self.font.is_none() {
+                    let font = label::load_font(&self.style.font);
+                    if font.is_none() {
+                        crate::log!("trail: no font found for gesture names (trail.font = \"{}\")", self.style.font);
+                    }
+                    self.font = Some(font);
+                }
                 let style = &self.style;
                 if let Some(a) = &mut self.active {
                     let color = match how {
-                        TrailEnd::Matched => style.matched,
+                        TrailEnd::Matched(_) => style.matched,
                         TrailEnd::NoMatch => style.unmatched,
                         TrailEnd::Cancelled => style.color,
                     };
                     a.phase = Phase::Fading { start: Instant::now(), color };
+                    a.label = name;
                     self.draw();
                 }
             }
@@ -223,6 +250,8 @@ impl Overlay {
             drawn: 0,
             drawn_rect: None,
             phase: Phase::Drawing,
+            label: None,
+            label_img: None,
         });
         self.ensure_ticking();
         Ok(())
@@ -285,6 +314,8 @@ impl Overlay {
         let width_logical = self.style.width;
         let fade = self.style.fade;
         let base_color = self.style.color;
+        let font_size = self.style.font_size;
+        let font = self.font.as_ref().and_then(|f| f.as_ref());
         let Some(a) = &mut self.active else { return };
         let Some(c) = &mut a.canvas else { return };
         let (bw, bh) = c.size;
@@ -312,13 +343,27 @@ impl Overlay {
                 }
                 let Some(bytes) = c.buffer.canvas(&mut c.pool) else { return };
                 let pts: Vec<(f32, f32)> = a.points.iter().map(|p| c.map.to_buffer(*p)).collect();
-                let rect = union_rect(a.drawn_rect, damage_rect(&pts, line_width, (bw, bh)));
+                if a.label_img.is_none()
+                    && let (Some(name), Some(font), Some(&end)) = (&a.label, font, pts.last())
+                {
+                    let size = (font_size * c.map.buffer_scale) as f32;
+                    if let Some(img) = label::render(font, name, size, color, true) {
+                        let gap = (10.0 * c.map.buffer_scale) as f32 + line_width;
+                        let pos = label::place(end, (img.width(), img.height()), gap, (bw, bh));
+                        a.label_img = Some((img, pos));
+                    }
+                }
+                let label_rect = a.label_img.as_ref().map(|(img, (x, y))| (*x, *y, img.width() as i32, img.height() as i32));
+                let rect = union_rect(union_rect(a.drawn_rect, damage_rect(&pts, line_width, (bw, bh))), label_rect);
                 if let Some(r) = rect {
                     clear(bytes, bw, r);
                 }
                 // Hold the result colour for a moment, then fade out.
                 let alpha = if t < 0.4 { 1.0 } else { 1.0 - (t - 0.4) / 0.6 };
                 stroke(bytes, (bw, bh), &pts, color, alpha, line_width);
+                if let Some((img, pos)) = &a.label_img {
+                    blit(bytes, (bw, bh), img, *pos, alpha);
+                }
                 a.drawn = a.points.len();
                 a.drawn_rect = rect;
                 rect
@@ -332,6 +377,16 @@ impl Overlay {
             }
         }
     }
+}
+
+/// Draws a (colour-swapped) label pixmap into the buffer with `alpha`.
+fn blit(bytes: &mut [u8], (w, h): (i32, i32), img: &Pixmap, (x, y): (i32, i32), alpha: f64) {
+    if alpha <= 0.0 {
+        return;
+    }
+    let Some(mut pixmap) = PixmapMut::from_bytes(bytes, w as u32, h as u32) else { return };
+    let paint = PixmapPaint { opacity: alpha.clamp(0.0, 1.0) as f32, ..Default::default() };
+    pixmap.draw_pixmap(x, y, img.as_ref(), &paint, Transform::identity(), None);
 }
 
 /// Zeroes (makes transparent) a rectangle of an ARGB8888 buffer.

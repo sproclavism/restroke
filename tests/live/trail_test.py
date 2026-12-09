@@ -19,7 +19,7 @@ from evdev import ecodes as e
 from common import Listener, Session, cursor_xy, hypr, settle, wait_for
 
 FAKE_NAME = "fake-test-mouse"
-DRAW, MATCH, NOMATCH = (255, 0, 255), (0, 255, 0), (255, 0, 0)
+DRAW, MATCH, NOMATCH = (255, 0, 255), (0, 160, 0), (255, 0, 0)
 
 CONFIG = f"""
 [devices]
@@ -28,7 +28,7 @@ allow_virtual = ["{FAKE_NAME}"]
 
 [trail]
 color = "#ff00ff"
-matched_color = "#00ff00"
+matched_color = "#00a000"  # dark enough for white label text
 unmatched_color = "#ff0000"
 width = 6
 fade_ms = 1200
@@ -123,6 +123,14 @@ def main():
         time.sleep(0.15)
         green = count_pixels(region, MATCH)
         check("matched gesture turns the trail green", green > 200, f"{green} green pixels")
+        # The name label sits below-right of the trail's end (35 x 15 counts
+        # at 0.6 px per count to the right of the cursor).
+        end_x = cx + round(35 * 15 * 0.6)
+        label_region = (end_x, cy + 4, 260, 70)
+        label_green = count_pixels(label_region, MATCH)
+        label_white = count_pixels(label_region, (255, 255, 255), tol=40)
+        check("the gesture's name is shown next to the trail", label_green > 300 and label_white > 30,
+              f"{label_green} green, {label_white} white pixels")
 
         # Clicks go through the overlay while it fades.
         listener.lines_since_mark()

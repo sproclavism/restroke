@@ -592,6 +592,9 @@ unmatched_color = "#e5534b"
 width = 4.0        # logical pixels
 scale = 1.0        # how large the trail is drawn relative to your movement
 fade_ms = 350
+show_name = true   # the matched gesture's name next to the trail
+font = ""          # font file or fontconfig pattern; "" = bold sans-serif
+font_size = 15
 
 [touchpad]
 # Touchpad gestures: tap with `tap_fingers` fingers (2 = the right-click tap),

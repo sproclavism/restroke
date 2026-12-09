@@ -246,8 +246,8 @@ Window targeting uses Hyprland to know which window is under the pointer
 ## Trail
 
 While you draw, the shape is drawn on screen, starting at the cursor. On
-release it turns green (a gesture matched) or red (nothing matched) and fades
-out. It's on by default:
+release it turns green (a gesture matched, with the gesture's name next to
+it) or red (nothing matched) and fades out. It's on by default:
 
 ```toml
 [trail]
@@ -258,6 +258,9 @@ unmatched_color = "#e5534b"
 width = 4.0                # logical pixels
 scale = 1.0                # how large the trail is drawn relative to your movement
 fade_ms = 350
+show_name = true           # the matched gesture's name next to the trail
+font = ""                  # font file or fontconfig pattern; "" = bold sans-serif
+font_size = 15
 ```
 
 The trail is a transparent overlay that only exists while you draw and lets
@@ -392,7 +395,7 @@ fake touchpad without restroke as a baseline, then with it: pointer speed,
 taps, scrolling, tap-and-drag, the tap-then-draw gesture, and that the virtual
 touchpad stays in sync after gestures. `trail_test.py` checks the trail with
 screenshots: it appears at the cursor on the right monitor, grows, turns
-green/red, lets clicks through and disappears. `targeting_test.py` opens two
+green/red, shows the gesture's name, lets clicks through and disappears. `targeting_test.py` opens two
 windows and checks overrides, group gestures, `gestures = false` and per-app
 gesture buttons. `testmode_test.py` checks `restroke test`. They need the udev rules above and
 a Hyprland session, and the mouse must not be moved while they run.

@@ -8,6 +8,7 @@
 //! The cursor stays where it is while drawing, so the trail starts at the
 //! cursor and follows the (scaled) movement of the mouse or finger.
 
+pub mod label;
 pub mod overlay;
 
 use std::time::Duration;
@@ -31,6 +32,12 @@ pub struct TrailSettings {
     pub scale: f64,
     /// How long the trail takes to fade out after releasing.
     pub fade_ms: u64,
+    /// Show the matched gesture's name next to the trail.
+    pub show_name: bool,
+    /// Font file or fontconfig pattern; empty = the system's bold sans-serif.
+    pub font: String,
+    /// Label text size in logical pixels.
+    pub font_size: f64,
 }
 
 impl Default for TrailSettings {
@@ -43,6 +50,9 @@ impl Default for TrailSettings {
             width: 4.0,
             scale: 1.0,
             fade_ms: 350,
+            show_name: true,
+            font: String::new(),
+            font_size: 15.0,
         }
     }
 }
@@ -57,6 +67,9 @@ pub struct TrailStyle {
     pub width: f64,
     pub scale: f64,
     pub fade: Duration,
+    pub show_name: bool,
+    pub font: String,
+    pub font_size: f64,
 }
 
 impl TrailSettings {
@@ -67,6 +80,9 @@ impl TrailSettings {
         if self.scale.is_nan() || self.scale <= 0.0 {
             bail!("trail.scale must be positive");
         }
+        if !(self.font_size >= 4.0 && self.font_size <= 200.0) {
+            bail!("trail.font_size must be between 4 and 200");
+        }
         Ok(TrailStyle {
             enabled: self.enabled,
             color: Rgba::parse(&self.color)?,
@@ -75,6 +91,9 @@ impl TrailSettings {
             width: self.width,
             scale: self.scale,
             fade: Duration::from_millis(self.fade_ms),
+            show_name: self.show_name,
+            font: self.font.clone(),
+            font_size: self.font_size,
         })
     }
 }
@@ -125,9 +144,10 @@ pub enum TrailCmd {
     Style(TrailStyle),
 }
 
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub enum TrailEnd {
-    Matched,
+    /// With the label to show (the gesture's name).
+    Matched(String),
     NoMatch,
     Cancelled,
 }

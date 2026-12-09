@@ -182,7 +182,7 @@ impl Daemon {
                 log!("recorder went away; stroke discarded");
                 self.trail.end(TrailEnd::Cancelled);
             } else {
-                self.trail.end(TrailEnd::Matched);
+                self.trail.end(TrailEnd::Matched("Recorded".into()));
                 let report = self.report_base(device, "recorded");
                 self.publish(report);
             }
@@ -215,7 +215,7 @@ impl Daemon {
             .collect();
         match config::pick(&ranked, self.config.min_score) {
             Some(best) => {
-                self.trail.end(TrailEnd::Matched);
+                self.trail.end(TrailEnd::Matched(best.gesture.name.clone()));
                 report.matched = Some(best.gesture.name.clone());
                 if dry_run {
                     log!("{} ({:.2}) - not run, `restroke test` is active", best.gesture.name, best.score);
