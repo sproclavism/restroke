@@ -161,13 +161,14 @@ app-specific gestures need.
 
 ```sh
 cargo test                                         # unit tests + matcher vs. stroke.c
-cargo build && uv run --with evdev python tests/live/live_test.py
+cargo build && uv run --with evdev python tests/live/mouse_test.py
 ```
 
-The live test drives the real daemon with a fake virtual mouse (your real mice
-are not touched) and checks clicks, scrolling, gestures, hold, cancel,
-recording, hot-plugging and clean shutdown against a small GTK window. It
-needs the udev rule above and a Hyprland session.
+The live tests in `tests/live/` drive the real daemon with fake virtual devices
+(your real devices are not touched) and check what a small GTK window
+receives. `mouse_test.py` covers clicks, scrolling, gestures, hold, cancel,
+recording, hot-plugging and clean shutdown. They need the udev rule above and
+a Hyprland session, and the mouse must not be moved while they run.
 
 `tests/reference/` contains easystroke's original `stroke.c` and the scripts
 that produce the fixtures `tests/stroke_reference.rs` compares against.
