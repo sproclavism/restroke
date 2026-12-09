@@ -40,6 +40,11 @@ Requires Linux and a Rust toolchain (`sudo pacman -S rustup && rustup default st
 cargo install --path .        # installs ~/.cargo/bin/restroke
 ```
 
+`~/.cargo/bin` must be on your `PATH` (rustup from a distro package doesn't
+add it), e.g. `export PATH="$HOME/.cargo/bin:$PATH"` in your shell config.
+Alternatively install somewhere already on it:
+`cargo install --path . --root ~/.local` (→ `~/.local/bin/restroke`).
+
 ### Permissions (one-time)
 
 restroke needs to read your mice and create virtual input devices. The
