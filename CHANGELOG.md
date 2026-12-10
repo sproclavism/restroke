@@ -1,0 +1,37 @@
+# Changelog
+
+All notable changes to restroke. The format follows
+[Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow
+[Semantic Versioning](https://semver.org/) (before 1.0, minor versions may
+contain breaking changes; the config format is versioned separately once
+it's declared stable).
+
+## [Unreleased]
+
+## [0.1.0]
+
+First public release (alpha).
+
+### Added
+
+- Mouse gestures on any Wayland compositor (and X11): hold the gesture
+  button, draw, release. Clicks, press-and-hold and drags keep working.
+- easystroke's stroke matcher, ported to Rust and verified against the
+  original.
+- Actions: shell commands, key combinations, key sequences, mouse buttons.
+- On-screen trail while drawing (layer-shell compositors), turning green or
+  red on release, with the matched gesture's name.
+- Optional touchpad gestures: a two-finger tap, then touch again and draw.
+- Window targeting like easystroke (Hyprland): global gestures, groups and
+  apps (window class/title), per-group/app overrides, gestures off or a
+  different gesture button per app.
+- `restroke-gui` settings window (GTK4): gestures and their shapes, groups
+  and apps, overrides, recording, a live test view and settings.
+- `restroke record`, `test`, `list`, `status`, `devices`, `doctor`, `reload`.
+- Import from easystroke (`tools/easystroke-export` + `restroke
+  import-easystroke`).
+- udev rules granting access to mice (and optionally touchpads) without the
+  `input` group.
+
+[Unreleased]: https://gh.baival.xx.kg/OWNER/restroke/compare/v0.1.0...HEAD
+[0.1.0]: https://gh.baival.xx.kg/OWNER/restroke/releases/tag/v0.1.0

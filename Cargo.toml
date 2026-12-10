@@ -2,6 +2,13 @@
 name = "restroke"
 version = "0.1.0"
 edition = "2024"
+# The GUI (feature `gui`) needs 1.92 because of the GTK bindings.
+rust-version = "1.88"
+description = "Easystroke-style mouse gestures for Wayland: hold a button, draw a shape, run an action"
+readme = "README.md"
+keywords = ["gestures", "mouse", "wayland", "hyprland", "easystroke"]
+categories = ["command-line-utilities", "gui"]
+exclude = ["tests/live/", "tests/reference/", "docs/images/"]
 
 [dependencies]
 ab_glyph = "0.2"
@@ -35,3 +42,6 @@ path = "src/main.rs"
 name = "restroke-gui"
 path = "src/bin/restroke-gui/main.rs"
 required-features = ["gui"]
+
+[profile.release]
+strip = true
