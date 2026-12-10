@@ -19,7 +19,8 @@ class W(Gtk.Window):
         super().__init__(title=os.environ.get("LISTENER_TITLE", "restroke-live-test"))
         self.set_default_size(500, 400)
         area = Gtk.EventBox()
-        area.add(Gtk.Label(label="restroke live test - please don't touch the mouse"))
+        text = os.environ.get("LISTENER_TEXT", "restroke live test - please don't touch the mouse")
+        area.add(Gtk.Label(label=text))
         area.add_events(
             Gdk.EventMask.BUTTON_PRESS_MASK
             | Gdk.EventMask.BUTTON_RELEASE_MASK

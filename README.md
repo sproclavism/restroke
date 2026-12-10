@@ -1,16 +1,45 @@
 # restroke
 
 Easystroke-style mouse gestures for Wayland: hold a mouse button, draw a
-shape, release — and a command, key combination or click runs.
+shape, release, and a command, key combination or click runs.
+
+![Drawing gestures: the trail turns green and shows the gesture's name](docs/images/trail.gif)
 
 restroke is a successor to [easystroke](https://github.com/thjaeger/easystroke),
 which stopped working on Wayland because it relied on X11 grabs. It reuses
 easystroke's stroke matcher (ported to Rust and checked against the original)
-and works below the compositor, so it runs on any compositor. Some extras
-need compositor support; see [Compositor support](#compositor-support).
+and works below the compositor, so gestures work everywhere. Some extras
+need compositor support, and it's developed on **Hyprland**, where everything
+works; see [Compositor support](#compositor-support).
 
-**Status: early/alpha.** The core works and is covered by unit tests and
-end-to-end tests.
+- Gestures with the mouse (and optionally the touchpad); normal clicks,
+  press-and-hold and drags keep working.
+- Global gestures, or per group of apps and per app (window class and/or
+  title), with per-app overrides, like easystroke.
+- A trail while you draw, a settings window, a live test view, and an import
+  of your easystroke gestures.
+
+**Status: alpha.** Linux only. It works and is covered by unit tests and
+end-to-end tests, but expect rough edges; see [ROADMAP.md](ROADMAP.md).
+
+## Quick start
+
+1. Install: download the archive from the
+   [latest release](../../releases/latest) and run its `./install.sh`, or
+   build from source (see [Install](#install)).
+2. Allow restroke to read mice and create virtual input devices (once):
+   ```sh
+   sudo cp contrib/70-restroke.rules /etc/udev/rules.d/   # udev/ in a release archive
+   sudo udevadm control --reload && sudo udevadm trigger
+   ```
+3. Check the setup, then start it:
+   ```sh
+   restroke doctor
+   restroke run
+   ```
+4. Hold the **right** mouse button and swipe left, right, up or down: the
+   default config has four example gestures that show a notification. Then
+   open `restroke-gui` to record your own.
 
 ## How it works
 
@@ -36,10 +65,26 @@ again right away.
 
 ## Install
 
-Requires Linux and a Rust toolchain (`sudo pacman -S rustup && rustup default stable`).
+### From a release
+
+Each [release](../../releases) has an archive with `restroke`, `restroke-gui`,
+the udev rules and an `install.sh` (built on Ubuntu 24.04; needs glibc 2.39+
+and, for the settings window, GTK 4.14+):
 
 ```sh
-cargo install --path .        # installs ~/.cargo/bin/restroke
+tar xzf restroke-*-x86_64-linux.tar.gz && cd restroke-*-linux
+./install.sh                # to ~/.local/bin; PREFIX=/usr/local ./install.sh for elsewhere
+```
+
+### From source
+
+Requires a Rust toolchain (1.88+, 1.92+ for the settings window; e.g.
+`sudo pacman -S rustup && rustup default stable`), libxkbcommon, and GTK 4
+for the settings window.
+
+```sh
+cargo install --path . --features gui   # installs ~/.cargo/bin/restroke and restroke-gui
+cargo install --path .                  # without the settings window
 ```
 
 `~/.cargo/bin` must be on your `PATH` (rustup from a distro package doesn't
@@ -84,6 +129,8 @@ If anything ever goes wrong, `Ctrl-C` (or `pkill restroke` from another
 terminal) gives you your mouse back immediately.
 
 ## Settings window
+
+![The settings window: an app with its own gesture button and an overridden gesture](docs/images/gui-gestures.png)
 
 `restroke-gui` edits everything without touching the TOML: the tree of
 global gestures, groups and apps; each gesture's shapes (with thumbnails),
@@ -380,6 +427,18 @@ or `exec-once = ~/.cargo/bin/restroke run` in `hyprland.conf`. Starting it from
 the compositor makes sure it inherits `HYPRLAND_INSTANCE_SIGNATURE`, which
 window targeting needs.
 
+## Uninstall
+
+```sh
+pkill restroke
+rm ~/.cargo/bin/restroke ~/.cargo/bin/restroke-gui     # or ~/.local/bin/... for a release install
+rm ~/.local/share/applications/restroke-gui.desktop    # if you installed it
+sudo rm /etc/udev/rules.d/70-restroke.rules /etc/udev/rules.d/71-restroke-touchpad.rules
+sudo udevadm control --reload && sudo udevadm trigger
+```
+
+Your gestures stay in `~/.config/restroke/` until you remove that too.
+
 ## Compositor support
 
 | Feature | Works with |
@@ -401,6 +460,12 @@ protocol, which Sway, river and niri support too.
   touchpad sensitivity need to use that name.
 - Unplugging a grabbed mouse prints a harmless `Failed to ungrab device` line
   from the evdev library.
+- Key actions are physical keys: letters follow US QWERTY positions (your
+  layout is applied by the compositor). Use a command such as `wtype` for
+  layout-dependent shortcuts or text.
+
+More in [ROADMAP.md](ROADMAP.md). If something doesn't work, `restroke doctor`
+checks the setup and explains what to fix.
 
 ## Development
 
@@ -431,6 +496,26 @@ edits. Run it with the system Python (for AT-SPI):
 
 `tests/reference/` contains easystroke's original `stroke.c` and the scripts
 that produce the fixtures `tests/stroke_reference.rs` compares against.
+
+`tests/live/screenshots.py` regenerates the images in `docs/images/` from a
+demo config.
+
+See [docs/architecture.md](docs/architecture.md) for how the code is
+organised.
+
+### CI and releases
+
+GitHub Actions checks formatting, clippy, the unit tests and a release build
+on every push and pull request, and that the daemon still builds with the
+minimum Rust version. To publish a release:
+
+1. Set `version` in `Cargo.toml` and move the `[Unreleased]` entries in
+   `CHANGELOG.md` under a new `[x.y.z]` heading.
+2. Commit, then tag and push: `git tag vX.Y.Z && git push origin vX.Y.Z`.
+
+The release workflow then builds the binaries, packs them with the udev rules
+and `install.sh` (`scripts/package.sh`), and creates the GitHub release with
+the changelog section as notes.
 
 ## Credits
 
