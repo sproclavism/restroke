@@ -523,7 +523,15 @@ The release workflow then builds the binaries, packs them with the udev rules
 and `install.sh` (`scripts/package.sh`), and creates the GitHub release with
 the changelog section as notes.
 
+## License
+
+restroke is free software: you can redistribute it and/or modify it under the
+terms of the GNU General Public License as published by the Free Software
+Foundation, either version 3 of the License, or (at your option) any later
+version. See [LICENSE](LICENSE).
+
 ## Credits
 
 The stroke matcher (`src/stroke.rs`) is a port of easystroke's `stroke.c`,
-Copyright (c) 2009 Thomas Jaeger, ISC license (see `tests/reference/stroke.c`).
+Copyright (c) 2009 Thomas Jaeger, ISC license (the notice is kept in
+`src/stroke.rs`; the original is in `tests/reference/stroke.c`).
