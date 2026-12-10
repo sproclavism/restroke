@@ -186,6 +186,10 @@ zen "Cats - YouTube"  →  YouTube › Video sites › Browsers › global
   (not run: test mode)
 ```
 
+The settings window has the same view in its Test tab:
+
+![The Test tab: what you drew, where, and the best matches](docs/images/gui-test.png)
+
 Other commands: `restroke list` (gestures per group/app), `restroke status`
 (also shows the window under the pointer and which groups/apps apply to it),
 `restroke reload` (after editing the config by hand; `SIGHUP` works too).
@@ -306,6 +310,8 @@ How it's resolved:
 - **`gestures` / `gesture_button`** can be set on apps and groups; the most
   specific setting wins. With `gestures = false` the gesture button behaves
   completely normally in those windows.
+
+![A group in the settings window: its own gestures and inherited ones](docs/images/gui-group.png)
 
 Names of groups and apps must be unique (they share one namespace).
 Window targeting uses Hyprland to know which window is under the pointer
