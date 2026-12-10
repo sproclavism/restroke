@@ -38,7 +38,9 @@ impl Injector {
             .with_keys(&keys)?
             .with_relative_axes(&rel)?
             .build()?;
-        Ok(Injector { dev: Arc::new(Mutex::new(dev)) })
+        Ok(Injector {
+            dev: Arc::new(Mutex::new(dev)),
+        })
     }
 
     /// Presses the keys in order and releases them in reverse order.

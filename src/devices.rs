@@ -34,7 +34,9 @@ pub enum Verdict {
 }
 
 pub fn is_virtual(path: &Path) -> bool {
-    let Some(node) = path.file_name() else { return false };
+    let Some(node) = path.file_name() else {
+        return false;
+    };
     std::fs::canonicalize(Path::new("/sys/class/input").join(node))
         .map(|p| p.to_string_lossy().contains("/devices/virtual/"))
         .unwrap_or(false)
@@ -52,7 +54,11 @@ pub fn classify(path: &Path, dev: &Device, filter: &DeviceFilter) -> Verdict {
         .is_some_and(|a| a.contains(AbsoluteAxisCode::ABS_MT_POSITION_X));
     let direct = dev.properties().contains(PropType::DIRECT); // touchscreens, tablets
     if has_key(KeyCode::BTN_TOOL_FINGER) && !direct {
-        return if filter.allows(name) { Verdict::Touchpad } else { Verdict::Filtered };
+        return if filter.allows(name) {
+            Verdict::Touchpad
+        } else {
+            Verdict::Filtered
+        };
     }
     if has_mt || direct {
         return Verdict::NotAMouse;
@@ -76,7 +82,12 @@ fn is_event_node(path: &Path) -> bool {
 
 pub fn event_nodes() -> Vec<PathBuf> {
     let mut nodes: Vec<PathBuf> = std::fs::read_dir("/dev/input")
-        .map(|rd| rd.flatten().map(|e| e.path()).filter(|p| is_event_node(p)).collect())
+        .map(|rd| {
+            rd.flatten()
+                .map(|e| e.path())
+                .filter(|p| is_event_node(p))
+                .collect()
+        })
         .unwrap_or_default();
     nodes.sort_by_key(|p| {
         p.file_name()
@@ -90,10 +101,22 @@ pub fn event_nodes() -> Vec<PathBuf> {
 /// Messages from device tasks to the daemon core.
 #[derive(Debug)]
 pub enum DeviceEvent {
-    Added { path: PathBuf, name: String },
-    Removed { path: PathBuf, name: String, error: Option<String> },
-    Stroke { name: String, points: Vec<(f64, f64)> },
-    Cancelled { name: String },
+    Added {
+        path: PathBuf,
+        name: String,
+    },
+    Removed {
+        path: PathBuf,
+        name: String,
+        error: Option<String>,
+    },
+    Stroke {
+        name: String,
+        points: Vec<(f64, f64)>,
+    },
+    Cancelled {
+        name: String,
+    },
 }
 
 /// The device was unplugged.
@@ -124,7 +147,15 @@ impl DeviceManager {
         shutdown: watch::Receiver<bool>,
         trail: Trail,
     ) -> DeviceManager {
-        DeviceManager { filter, cfg, touchpad, events, shutdown, trail, tasks: HashMap::new() }
+        DeviceManager {
+            filter,
+            cfg,
+            touchpad,
+            events,
+            shutdown,
+            trail,
+            tasks: HashMap::new(),
+        }
     }
 
     fn consider(&mut self, path: &Path) {
@@ -138,12 +169,22 @@ impl DeviceManager {
         let (path, events, shutdown) = (path.to_path_buf(), self.events.clone(), self.shutdown.clone());
         let trail = self.trail.clone();
         let task = match (classify(&path, &dev, &self.filter), &self.touchpad) {
-            (Verdict::Grab, _) => {
-                tokio::spawn(crate::mouse::run(path.clone(), dev, self.cfg.clone(), events, shutdown, trail))
-            }
-            (Verdict::Touchpad, Some(tp)) => {
-                tokio::spawn(crate::touchpad::device::run(path.clone(), dev, tp.clone(), events, shutdown, trail))
-            }
+            (Verdict::Grab, _) => tokio::spawn(crate::mouse::run(
+                path.clone(),
+                dev,
+                self.cfg.clone(),
+                events,
+                shutdown,
+                trail,
+            )),
+            (Verdict::Touchpad, Some(tp)) => tokio::spawn(crate::touchpad::device::run(
+                path.clone(),
+                dev,
+                tp.clone(),
+                events,
+                shutdown,
+                trail,
+            )),
             _ => return,
         };
         self.tasks.insert(path, task);

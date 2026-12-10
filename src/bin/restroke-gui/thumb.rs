@@ -29,7 +29,12 @@ fn draw(area: &DrawingArea, cr: &cairo::Context, w: i32, h: i32, pts: &[(f64, f6
     // Strokes are centred around 0.5 with the larger extent = 1.
     let map = |(x, y): (f64, f64)| ((x - 0.5) * side + w / 2.0, (y - 0.5) * side + h / 2.0);
 
-    cr.set_source_rgba(color.red() as f64, color.green() as f64, color.blue() as f64, 0.85);
+    cr.set_source_rgba(
+        color.red() as f64,
+        color.green() as f64,
+        color.blue() as f64,
+        0.85,
+    );
     cr.set_line_width((w.min(h) / 18.0).max(1.5));
     cr.set_line_cap(cairo::LineCap::Round);
     cr.set_line_join(cairo::LineJoin::Round);

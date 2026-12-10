@@ -25,7 +25,10 @@ pub fn load_font(spec: &str) -> Option<FontVec> {
         candidates.push(PathBuf::from(spec));
     } else {
         let pattern = if spec.is_empty() { "sans-serif:bold" } else { spec };
-        if let Ok(out) = std::process::Command::new("fc-match").args(["-f", "%{file}", pattern]).output() {
+        if let Ok(out) = std::process::Command::new("fc-match")
+            .args(["-f", "%{file}", pattern])
+            .output()
+        {
             let path = String::from_utf8_lossy(&out.stdout).trim().to_string();
             if !path.is_empty() {
                 candidates.push(PathBuf::from(path));
@@ -72,7 +75,13 @@ pub fn render(font: &FontVec, text: &str, size: f32, bg: Rgba, swap_rb: bool) ->
     paint.set_color(Color::from_rgba8(r, g, b, (bg.3 as f32 * 0.92) as u8));
     paint.anti_alias = true;
     let path = rounded_rect(w as f32, h as f32, h as f32 / 2.0)?;
-    pixmap.fill_path(&path, &paint, tiny_skia::FillRule::Winding, Transform::identity(), None);
+    pixmap.fill_path(
+        &path,
+        &paint,
+        tiny_skia::FillRule::Winding,
+        Transform::identity(),
+        None,
+    );
 
     // Text colour by background luminance.
     let lum = 0.2126 * bg.0 as f32 + 0.7152 * bg.1 as f32 + 0.0722 * bg.2 as f32;
@@ -80,7 +89,9 @@ pub fn render(font: &FontVec, text: &str, size: f32, bg: Rgba, swap_rb: bool) ->
     let (pw, ph) = (w as i32, h as i32);
     let pixels = pixmap.pixels_mut();
     for g in glyphs {
-        let Some(outline) = font.outline_glyph(g) else { continue };
+        let Some(outline) = font.outline_glyph(g) else {
+            continue;
+        };
         let bounds = outline.px_bounds();
         outline.draw(|gx, gy, coverage| {
             let px = bounds.min.x as i32 + gx as i32 + pad_x as i32;
@@ -94,7 +105,9 @@ pub fn render(font: &FontVec, text: &str, size: f32, bg: Rgba, swap_rb: bool) ->
             let blend = |s: u8, d: u8| (s as f32 * a + d as f32 * (1.0 - a)).round() as u8;
             let out_a = blend(255, dst.alpha());
             let c = |d: u8| blend(fg, d).min(out_a);
-            if let Some(p) = PremultipliedColorU8::from_rgba(c(dst.red()), c(dst.green()), c(dst.blue()), out_a) {
+            if let Some(p) =
+                PremultipliedColorU8::from_rgba(c(dst.red()), c(dst.green()), c(dst.blue()), out_a)
+            {
                 *dst = p;
             }
         });
@@ -115,7 +128,8 @@ fn rounded_rect(w: f32, h: f32, r: f32) -> Option<tiny_skia::Path> {
     pb.line_to(0.0, r);
     pb.quad_to(0.0, 0.0, r, 0.0);
     pb.close();
-    pb.finish().or_else(|| Rect::from_xywh(0.0, 0.0, w, h).map(PathBuilder::from_rect))
+    pb.finish()
+        .or_else(|| Rect::from_xywh(0.0, 0.0, w, h).map(PathBuilder::from_rect))
 }
 
 /// Where to put a label of `size` next to `end` (the trail's last point)
@@ -162,8 +176,15 @@ mod tests {
         // green background and white text.
         assert_eq!(px(0, 0).alpha(), 0);
         let row: Vec<_> = (0..p.width()).map(|x| px(x, p.height() / 2)).collect();
-        assert!(row.iter().any(|c| c.red() > 240 && c.green() > 240 && c.blue() > 240), "white text");
-        assert!(row.iter().any(|c| c.green() > 150 && c.red() < 100), "green background");
+        assert!(
+            row.iter()
+                .any(|c| c.red() > 240 && c.green() > 240 && c.blue() > 240),
+            "white text"
+        );
+        assert!(
+            row.iter().any(|c| c.green() > 150 && c.red() < 100),
+            "green background"
+        );
         // Long names are shortened.
         let long = render(&font, &"x".repeat(200), 20.0, Rgba(0, 0, 0, 255), false).unwrap();
         assert!(long.width() < 1000);

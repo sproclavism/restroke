@@ -38,7 +38,11 @@ impl Stroke {
         }
         let mut p: Vec<Pt> = points
             .iter()
-            .map(|&(x, y)| Pt { x, y, ..Pt::default() })
+            .map(|&(x, y)| Pt {
+                x,
+                y,
+                ..Pt::default()
+            })
             .collect();
         let n = p.len() - 1;
 
@@ -241,7 +245,11 @@ pub fn resample(points: &[(f64, f64)], n: usize) -> Vec<(f64, f64)> {
             seg += 1;
         }
         let len = cum[seg + 1] - cum[seg];
-        let f = if len > 0.0 { ((target - cum[seg]) / len).clamp(0.0, 1.0) } else { 0.0 };
+        let f = if len > 0.0 {
+            ((target - cum[seg]) / len).clamp(0.0, 1.0)
+        } else {
+            0.0
+        };
         let (a, b) = (points[seg], points[seg + 1]);
         out.push((a.0 + (b.0 - a.0) * f, a.1 + (b.1 - a.1) * f));
     }

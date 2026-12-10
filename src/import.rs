@@ -152,7 +152,11 @@ impl Importer {
         let keymap = xkb::Keymap::new_from_names(&ctx, "", "", "us", "", None, xkb::KEYMAP_COMPILE_NO_FLAGS);
         Importer {
             keymap,
-            taken: existing.scopes.iter().map(|(_, s)| s.name.to_lowercase()).collect(),
+            taken: existing
+                .scopes
+                .iter()
+                .map(|(_, s)| s.name.to_lowercase())
+                .collect(),
             groups: Vec::new(),
             apps: Vec::new(),
             gestures: Vec::new(),
@@ -165,8 +169,16 @@ impl Importer {
 
     /// A group/app name not used yet (names share one namespace).
     fn unique(&mut self, base: &str, kind: &str) -> String {
-        let base = if base.trim().is_empty() { kind.to_string() } else { base.to_string() };
-        let mut candidates = vec![base.clone(), format!("{base} ({kind})"), format!("{base} (easystroke)")];
+        let base = if base.trim().is_empty() {
+            kind.to_string()
+        } else {
+            base.to_string()
+        };
+        let mut candidates = vec![
+            base.clone(),
+            format!("{base} ({kind})"),
+            format!("{base} (easystroke)"),
+        ];
         candidates.extend((2..).take(50).map(|n| format!("{base} ({kind} {n})")));
         let name = candidates
             .into_iter()
@@ -219,12 +231,18 @@ impl Importer {
         match a {
             None => Err("easystroke gesture without an action".into()),
             Some(EsAction::Command { command }) => Ok(OutAction::Command(command.clone())),
-            Some(EsAction::Key { keysym, mods }) => self.key_combo(*keysym, *mods).map(OutAction::Key).ok_or_else(|| {
-                format!("easystroke key {} isn't available on a US keyboard", xkb::keysym_get_name((*keysym).into()))
-            }),
-            Some(EsAction::Text { text }) => {
-                Ok(OutAction::Command(format!("wtype -- '{}'", text.replace('\'', r"'\''"))))
+            Some(EsAction::Key { keysym, mods }) => {
+                self.key_combo(*keysym, *mods).map(OutAction::Key).ok_or_else(|| {
+                    format!(
+                        "easystroke key {} isn't available on a US keyboard",
+                        xkb::keysym_get_name((*keysym).into())
+                    )
+                })
             }
+            Some(EsAction::Text { text }) => Ok(OutAction::Command(format!(
+                "wtype -- '{}'",
+                text.replace('\'', r"'\''")
+            ))),
             Some(EsAction::Button { button, mods }) => {
                 let name = match button {
                     1 => "left",
@@ -241,7 +259,9 @@ impl Importer {
             }
             Some(EsAction::Scroll {}) => Err("easystroke scroll action has no restroke equivalent".into()),
             Some(EsAction::Ignore {}) => Err("easystroke ignore action has no restroke equivalent".into()),
-            Some(EsAction::Misc { misc }) => Err(format!("easystroke \"{misc}\" action has no restroke equivalent")),
+            Some(EsAction::Misc { misc }) => {
+                Err(format!("easystroke \"{misc}\" action has no restroke equivalent"))
+            }
             Some(EsAction::Unknown {}) => Err("unknown easystroke action".into()),
         }
     }
@@ -252,7 +272,9 @@ impl Importer {
             let pts: Vec<(f64, f64)> = s.points.as_chunks::<2>().0.iter().map(|&[x, y]| (x, y)).collect();
             match config::normalise_points(&pts) {
                 Some(p) => out.push(p),
-                None => notes.push("one easystroke variant isn't a drawn shape (e.g. a click); skipped".into()),
+                None => {
+                    notes.push("one easystroke variant isn't a drawn shape (e.g. a click); skipped".into())
+                }
             }
         }
         out
@@ -278,10 +300,15 @@ impl Importer {
         for child in &node.children {
             if child.app {
                 let name = self.unique(&child.name, "app");
-                if child.children.iter().any(|c| !c.gestures.is_empty() || !c.children.is_empty()) {
-                    self.summary
-                        .notes
-                        .push(format!("app \"{}\" had sub-entries in easystroke; they were placed in its group", child.name));
+                if child
+                    .children
+                    .iter()
+                    .any(|c| !c.gestures.is_empty() || !c.children.is_empty())
+                {
+                    self.summary.notes.push(format!(
+                        "app \"{}\" had sub-entries in easystroke; they were placed in its group",
+                        child.name
+                    ));
                 }
                 self.apps.push(OutApp {
                     name: name.clone(),
@@ -294,7 +321,10 @@ impl Importer {
                 self.walk(child, Some(name), group.clone());
             } else {
                 let name = self.unique(&child.name, "group");
-                self.groups.push(OutGroup { name: name.clone(), parent: group.clone() });
+                self.groups.push(OutGroup {
+                    name: name.clone(),
+                    parent: group.clone(),
+                });
                 self.parents.insert(name.clone(), group.clone());
                 self.walk(child, Some(name.clone()), Some(name));
             }
@@ -325,7 +355,14 @@ impl Importer {
         }
         let name = self.name_for(&g.name);
         self.defs.insert(g.id, self.gestures.len());
-        self.gestures.push(OutGesture { name, scope, action, overrides: Vec::new(), strokes, notes });
+        self.gestures.push(OutGesture {
+            name,
+            scope,
+            action,
+            overrides: Vec::new(),
+            strokes,
+            notes,
+        });
     }
 
     /// The action gesture `def` has in `here`'s enclosing groups (what
@@ -352,7 +389,11 @@ impl Importer {
         if new_shape {
             // A different shape here: a gesture of its own in this group/app,
             // and the inherited one is off here.
-            let name = if g.name.is_empty() { self.gestures[def].name.clone() } else { g.name.clone() };
+            let name = if g.name.is_empty() {
+                self.gestures[def].name.clone()
+            } else {
+                g.name.clone()
+            };
             let action = match action {
                 Some(Ok(a)) => Some(a),
                 Some(Err(why)) => {
@@ -362,7 +403,9 @@ impl Importer {
                 None => {
                     let inherited = self.inherited_action(def, here);
                     if inherited.is_none() {
-                        notes.push("the inherited action has no restroke equivalent; imported disabled".into());
+                        notes.push(
+                            "the inherited action has no restroke equivalent; imported disabled".into(),
+                        );
                     }
                     inherited
                 }
@@ -383,7 +426,9 @@ impl Importer {
             None => return, // nothing that matters changed (e.g. only the name)
             Some(Ok(a)) => Some(a),
             Some(Err(why)) => {
-                self.gestures[def].notes.push(format!("in {here}: {why}; turned off there"));
+                self.gestures[def]
+                    .notes
+                    .push(format!("in {here}: {why}; turned off there"));
                 None
             }
         };
@@ -417,9 +462,9 @@ impl Importer {
                         8 => "side",
                         9 => "extra",
                         other => {
-                            self.summary
-                                .notes
-                                .push(format!("exception for {class}: button {other} has no restroke name; skipped"));
+                            self.summary.notes.push(format!(
+                                "exception for {class}: button {other} has no restroke name; skipped"
+                            ));
                             continue;
                         }
                     };
@@ -588,9 +633,13 @@ pub fn preview(export_json: &str, existing: &str) -> Result<(String, Summary)> {
 
 /// Appends the import to the config file, after making a backup. Nothing is
 /// written if the result wouldn't be a valid config.
-pub fn import_into(export_json: &str, config_path: &Path, stamp: &str) -> Result<(std::path::PathBuf, Summary)> {
-    let existing = std::fs::read_to_string(config_path)
-        .with_context(|| format!("reading {}", config_path.display()))?;
+pub fn import_into(
+    export_json: &str,
+    config_path: &Path,
+    stamp: &str,
+) -> Result<(std::path::PathBuf, Summary)> {
+    let existing =
+        std::fs::read_to_string(config_path).with_context(|| format!("reading {}", config_path.display()))?;
     let (imp, summary) = build(export_json, &existing)?;
     let mut doc: DocumentMut = existing.parse().context("parsing config for editing")?;
     append(
@@ -603,7 +652,10 @@ pub fn import_into(export_json: &str, config_path: &Path, stamp: &str) -> Result
 
     let backup = config_path.with_file_name(format!(
         "{}.before-import-{}",
-        config_path.file_name().and_then(|n| n.to_str()).unwrap_or("config.toml"),
+        config_path
+            .file_name()
+            .and_then(|n| n.to_str())
+            .unwrap_or("config.toml"),
         stamp.replace([':', ' '], "-")
     ));
     std::fs::copy(config_path, &backup).with_context(|| format!("writing backup {}", backup.display()))?;
@@ -669,15 +721,25 @@ mod tests {
         assert_eq!(
             next.overrides,
             vec![
-                ("Mail".to_string(), Some(OutAction::Command("xdotool key j".into()))),
+                (
+                    "Mail".to_string(),
+                    Some(OutAction::Command("xdotool key j".into()))
+                ),
                 ("Mail (app)".to_string(), Some(OutAction::Key("playpause".into()))),
             ]
         );
         assert_eq!(imp.gestures[1].action, Some(OutAction::Key("sysrq".into())));
-        assert_eq!(imp.gestures[1].overrides, vec![("Mail".to_string(), None)], "deleted = off");
+        assert_eq!(
+            imp.gestures[1].overrides,
+            vec![("Mail".to_string(), None)],
+            "deleted = off"
+        );
         assert_eq!(imp.gestures[2].action, None, "misc has no equivalent");
         assert_eq!(imp.gestures[3].name, "Unnamed 1");
-        assert_eq!(imp.gestures[3].action, Some(OutAction::Command(r"wtype -- 'it'\''s me'".into())));
+        assert_eq!(
+            imp.gestures[3].action,
+            Some(OutAction::Command(r"wtype -- 'it'\''s me'".into()))
+        );
         assert!(imp.gestures[3].strokes.is_empty());
         let only = imp.gestures.iter().find(|g| g.name == "Only here").unwrap();
         assert_eq!(only.scope.as_deref(), Some("Mail (app)"));
@@ -693,19 +755,35 @@ mod tests {
         let path = dir.join("config.toml");
         std::fs::write(&path, EXISTING).unwrap();
         let (backup, _) = import_into(EXPORT, &path, "2026-01-02 03:04:05").unwrap();
-        assert_eq!(std::fs::read_to_string(&backup).unwrap(), EXISTING, "backup is the old file");
+        assert_eq!(
+            std::fs::read_to_string(&backup).unwrap(),
+            EXISTING,
+            "backup is the old file"
+        );
         let text = std::fs::read_to_string(&path).unwrap();
-        assert!(text.starts_with(EXISTING.trim_end()), "existing content untouched:\n{text}");
+        assert!(
+            text.starts_with(EXISTING.trim_end()),
+            "existing content untouched:\n{text}"
+        );
         let c = Config::parse(&text).unwrap();
         assert!(c.gestures.iter().any(|g| g.name == "Mine"));
         assert!(c.scopes.find("Browsers").is_some());
         assert!(c.scopes.find("Mail (app)").is_some());
-        let w = crate::scopes::Window { class: "Mail".into(), title: String::new() };
+        let w = crate::scopes::Window {
+            class: "Mail".into(),
+            title: String::new(),
+        };
         let chain = c.scopes.chain(&w);
         assert_eq!(c.scopes.describe(&chain), "Mail (app) › Mail › global");
         let next = c.gestures.iter().find(|g| g.name == "Next").unwrap();
         assert_eq!(next.action_in(&chain).unwrap().describe(), "key: playpause");
-        assert!(!c.policy(&crate::scopes::Window { class: "Blender".into(), title: String::new() }).enabled);
+        assert!(
+            !c.policy(&crate::scopes::Window {
+                class: "Blender".into(),
+                title: String::new()
+            })
+            .enabled
+        );
         std::fs::remove_dir_all(dir).unwrap();
     }
 
@@ -721,7 +799,11 @@ mod tests {
     {"id":7,"name":"Renamed only","action":null,"strokes":[]}],"children":[]}]}}"#;
         let (imp, summary) = build(json, "").unwrap();
         let up = &imp.gestures[0];
-        assert_eq!(up.overrides, vec![("G".to_string(), None)], "own shape in G, original off there; H unchanged");
+        assert_eq!(
+            up.overrides,
+            vec![("G".to_string(), None)],
+            "own shape in G, original off there; H unchanged"
+        );
         let in_g = &imp.gestures[1];
         assert_eq!(in_g.scope.as_deref(), Some("G"));
         assert_eq!(in_g.action, Some(OutAction::Key("up".into())), "inherited action");

@@ -170,11 +170,13 @@ impl Trail {
     /// handle silently does nothing.
     pub fn spawn(style: TrailStyle) -> Trail {
         let (tx, rx) = smithay_client_toolkit::reexports::calloop::channel::channel();
-        let spawned = std::thread::Builder::new().name("restroke-trail".into()).spawn(move || {
-            if let Err(e) = overlay::run(rx, style) {
-                crate::log!("trail disabled: {e:#}");
-            }
-        });
+        let spawned = std::thread::Builder::new()
+            .name("restroke-trail".into())
+            .spawn(move || {
+                if let Err(e) = overlay::run(rx, style) {
+                    crate::log!("trail disabled: {e:#}");
+                }
+            });
         match spawned {
             Ok(_) => Trail { tx: Some(tx) },
             Err(e) => {
@@ -265,7 +267,10 @@ pub fn damage_rect(pts: &[(f32, f32)], margin: f32, size: (i32, i32)) -> Option<
 }
 
 /// Union of two rectangles.
-pub fn union_rect(a: Option<(i32, i32, i32, i32)>, b: Option<(i32, i32, i32, i32)>) -> Option<(i32, i32, i32, i32)> {
+pub fn union_rect(
+    a: Option<(i32, i32, i32, i32)>,
+    b: Option<(i32, i32, i32, i32)>,
+) -> Option<(i32, i32, i32, i32)> {
     match (a, b) {
         (Some(a), Some(b)) => {
             let x0 = a.0.min(b.0);
@@ -297,28 +302,45 @@ mod tests {
         let s = TrailSettings::default().style().unwrap();
         assert!(s.enabled);
         assert_eq!(s.fade, Duration::from_millis(350));
-        let bad = TrailSettings { width: 0.0, ..Default::default() };
+        let bad = TrailSettings {
+            width: 0.0,
+            ..Default::default()
+        };
         assert!(bad.style().is_err());
     }
 
     #[test]
     fn mapping_starts_at_origin_and_scales() {
-        let m = Mapping { origin: (100.0, 50.0), start: (10.0, 10.0), px_per_unit: 2.0, buffer_scale: 1.5 };
+        let m = Mapping {
+            origin: (100.0, 50.0),
+            start: (10.0, 10.0),
+            px_per_unit: 2.0,
+            buffer_scale: 1.5,
+        };
         assert_eq!(m.to_buffer((10.0, 10.0)), (150.0, 75.0));
         assert_eq!(m.to_buffer((20.0, 10.0)), (180.0, 75.0));
     }
 
     #[test]
     fn damage_is_clipped() {
-        assert_eq!(damage_rect(&[(10.0, 10.0), (20.0, 30.0)], 2.0, (100, 100)), Some((8, 8, 14, 24)));
-        assert_eq!(damage_rect(&[(-50.0, 5.0), (5.0, 5.0)], 2.0, (100, 100)), Some((0, 3, 7, 4)));
+        assert_eq!(
+            damage_rect(&[(10.0, 10.0), (20.0, 30.0)], 2.0, (100, 100)),
+            Some((8, 8, 14, 24))
+        );
+        assert_eq!(
+            damage_rect(&[(-50.0, 5.0), (5.0, 5.0)], 2.0, (100, 100)),
+            Some((0, 3, 7, 4))
+        );
         assert_eq!(damage_rect(&[(500.0, 500.0)], 2.0, (100, 100)), None);
         assert_eq!(damage_rect(&[], 2.0, (100, 100)), None);
     }
 
     #[test]
     fn union() {
-        assert_eq!(union_rect(Some((0, 0, 10, 10)), Some((5, 5, 10, 10))), Some((0, 0, 15, 15)));
+        assert_eq!(
+            union_rect(Some((0, 0, 10, 10)), Some((5, 5, 10, 10))),
+            Some((0, 0, 15, 15))
+        );
         assert_eq!(union_rect(None, Some((1, 2, 3, 4))), Some((1, 2, 3, 4)));
     }
 

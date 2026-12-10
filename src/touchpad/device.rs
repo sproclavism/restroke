@@ -87,11 +87,13 @@ pub async fn run(
 ) {
     let name = dev.name().unwrap_or("?").to_string();
     let result = async {
-        let (mut mirror, initial, geo) =
-            build_mirror(&dev).context("creating virtual touchpad (uinput)")?;
+        let (mut mirror, initial, geo) = build_mirror(&dev).context("creating virtual touchpad (uinput)")?;
         tokio::time::sleep(MIRROR_SETTLE).await;
         dev.grab().context("grabbing touchpad")?;
-        let _ = events.send(DeviceEvent::Added { path: path.clone(), name: name.clone() });
+        let _ = events.send(DeviceEvent::Added {
+            path: path.clone(),
+            name: name.clone(),
+        });
         let mut stream = dev.into_event_stream()?;
         let mut tracker = TpTracker::new(cfg.borrow_and_update().clone(), geo, initial);
         let mut frame = Vec::new();
@@ -100,7 +102,10 @@ pub async fn run(
         let far_future = tokio::time::Instant::now() + std::time::Duration::from_secs(86400 * 365);
 
         let res: Result<()> = loop {
-            let deadline = tracker.deadline().map(tokio::time::Instant::from_std).unwrap_or(far_future);
+            let deadline = tracker
+                .deadline()
+                .map(tokio::time::Instant::from_std)
+                .unwrap_or(far_future);
             tokio::select! {
                 ev = stream.next_event() => match ev {
                     Ok(ev) if ev.event_type() == EventType::SYNCHRONIZATION => {
@@ -127,7 +132,10 @@ pub async fn run(
                         }
                     }
                     TpOutput::Stroke(points) => {
-                        let _ = events.send(DeviceEvent::Stroke { name: name.clone(), points });
+                        let _ = events.send(DeviceEvent::Stroke {
+                            name: name.clone(),
+                            points,
+                        });
                     }
                     TpOutput::Cancelled => {
                         let _ = events.send(DeviceEvent::Cancelled { name: name.clone() });
@@ -156,9 +164,18 @@ mod tests {
 
     #[test]
     fn mirror_names() {
-        assert_eq!(mirror_name(Some("SYNA30BE:00 06CB:CE09")), "restroke SYNA30BE:00 06CB:CE09 Touchpad");
-        assert_eq!(mirror_name(Some("ELAN0001:00 04F3:3140 Touchpad")), "restroke ELAN0001:00 04F3:3140 Touchpad");
-        assert_eq!(mirror_name(Some("fake-test-touchpad")), "restroke fake-test-touchpad");
+        assert_eq!(
+            mirror_name(Some("SYNA30BE:00 06CB:CE09")),
+            "restroke SYNA30BE:00 06CB:CE09 Touchpad"
+        );
+        assert_eq!(
+            mirror_name(Some("ELAN0001:00 04F3:3140 Touchpad")),
+            "restroke ELAN0001:00 04F3:3140 Touchpad"
+        );
+        assert_eq!(
+            mirror_name(Some("fake-test-touchpad")),
+            "restroke fake-test-touchpad"
+        );
         assert!(mirror_name(Some(&"x".repeat(200))).len() <= 79);
     }
 }

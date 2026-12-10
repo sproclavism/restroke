@@ -29,9 +29,10 @@ fn config_path() -> PathBuf {
     let mut args = std::env::args().skip(1);
     while let Some(a) = args.next() {
         if (a == "--config" || a == "-c")
-            && let Some(p) = args.next() {
-                return PathBuf::from(p);
-            }
+            && let Some(p) = args.next()
+        {
+            return PathBuf::from(p);
+        }
     }
     restroke::config::default_path()
 }
@@ -46,7 +47,11 @@ fn build(app: &gtk::Application) {
     let provider = gtk::CssProvider::new();
     provider.load_from_string(CSS);
     if let Some(display) = gdk::Display::default() {
-        gtk::style_context_add_provider_for_display(&display, &provider, gtk::STYLE_PROVIDER_PRIORITY_APPLICATION);
+        gtk::style_context_add_provider_for_display(
+            &display,
+            &provider,
+            gtk::STYLE_PROVIDER_PRIORITY_APPLICATION,
+        );
     }
 
     // Top bar: daemon status, undo, reload.

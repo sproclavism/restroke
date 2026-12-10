@@ -45,11 +45,15 @@ pub fn is_running() -> bool {
 }
 
 pub fn reload() -> Result<String> {
-    Ok(call(&Request::Reload, Duration::from_secs(5))?.message.unwrap_or_default())
+    Ok(call(&Request::Reload, Duration::from_secs(5))?
+        .message
+        .unwrap_or_default())
 }
 
 pub fn window() -> Result<(String, String)> {
-    call(&Request::Window, Duration::from_secs(2))?.window.context("no window information")
+    call(&Request::Window, Duration::from_secs(2))?
+        .window
+        .context("no window information")
 }
 
 /// A recording in progress: [`Recording::wait`] blocks until a stroke is
@@ -89,7 +93,13 @@ impl Watch {
         send(&mut stream, &Request::Watch { dry_run })?;
         let keep = stream.try_clone()?;
         let cancel = stream.try_clone()?;
-        Ok((Watch { reader: BufReader::new(stream), _keep: keep }, cancel))
+        Ok((
+            Watch {
+                reader: BufReader::new(stream),
+                _keep: keep,
+            },
+            cancel,
+        ))
     }
 
     pub fn next(&mut self) -> Result<Response> {

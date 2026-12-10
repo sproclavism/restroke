@@ -139,7 +139,11 @@ impl GesturesTab {
         let scope_panel = vbox(6);
         let list = gtk::ListBox::new();
         list.add_css_class("gesture-list");
-        let list_scroll = gtk::ScrolledWindow::builder().child(&list).vexpand(true).min_content_height(160).build();
+        let list_scroll = gtk::ScrolledWindow::builder()
+            .child(&list)
+            .vexpand(true)
+            .min_content_height(160)
+            .build();
         let new_gesture = gtk::Button::with_label("+ Gesture");
         new_gesture.set_halign(Align::Start);
         let editor = vbox(8);
@@ -326,7 +330,10 @@ impl GesturesTab {
                     row.append(&l);
                 }
                 if let Some(b) = s.gesture_button {
-                    row.append(&dim(&format!("({})", format!("{b:?}").trim_start_matches("BTN_").to_lowercase())));
+                    row.append(&dim(&format!(
+                        "({})",
+                        format!("{b:?}").trim_start_matches("BTN_").to_lowercase()
+                    )));
                 }
                 tab.tree.append(&row);
                 rows.push(Sel::Scope(s.name.clone()));
@@ -364,13 +371,20 @@ impl GesturesTab {
             }
             (name, container)
         };
-        let ok = self.change(&format!("Added \"{base}\". Rename it and set its windows above."), |e| {
-            if app {
-                e.add_app(&base, container.as_deref(), Some(&base.to_lowercase().replace(' ', "-")))
-            } else {
-                e.add_group(&base, container.as_deref())
-            }
-        });
+        let ok = self.change(
+            &format!("Added \"{base}\". Rename it and set its windows above."),
+            |e| {
+                if app {
+                    e.add_app(
+                        &base,
+                        container.as_deref(),
+                        Some(&base.to_lowercase().replace(' ', "-")),
+                    )
+                } else {
+                    e.add_group(&base, container.as_deref())
+                }
+            },
+        );
         if ok {
             self.model.borrow_mut().sel = Sel::Scope(base);
             self.refresh();
@@ -432,7 +446,9 @@ impl GesturesTab {
             let rules = app_rules(&text, &s.name);
             let header = hbox(8);
             header.append(&label("Windows:"));
-            header.append(&dim("class (whole class) and/or title (anywhere), regular expressions"));
+            header.append(&dim(
+                "class (whole class) and/or title (anywhere), regular expressions",
+            ));
             rules_box.append(&header);
             let add_rule_row = {
                 let rules_box = rules_box.clone();
@@ -472,7 +488,9 @@ impl GesturesTab {
             let buttons = hbox(6);
             let add_rule = gtk::Button::with_label("+ Alternative");
             let pick = gtk::Button::with_label("Pick window…");
-            pick.set_tooltip_text(Some("Move the pointer over the window you mean; its class is filled in"));
+            pick.set_tooltip_text(Some(
+                "Move the pointer over the window you mean; its class is filled in",
+            ));
             buttons.append(&add_rule);
             buttons.append(&pick);
             self.scope_panel.append(&buttons);
@@ -496,8 +514,14 @@ impl GesturesTab {
         let mut btn_names = vec!["as enclosing"];
         btn_names.extend(BUTTONS);
         let btn_dd = gtk::DropDown::from_strings(&btn_names);
-        let cur_btn = s.gesture_button.map(|b| format!("{b:?}").trim_start_matches("BTN_").to_lowercase());
-        btn_dd.set_selected(cur_btn.and_then(|b| BUTTONS.iter().position(|x| *x == b)).map_or(0, |p| p as u32 + 1));
+        let cur_btn = s
+            .gesture_button
+            .map(|b| format!("{b:?}").trim_start_matches("BTN_").to_lowercase());
+        btn_dd.set_selected(
+            cur_btn
+                .and_then(|b| BUTTONS.iter().position(|x| *x == b))
+                .map_or(0, |p| p as u32 + 1),
+        );
         row.append(&btn_dd);
         self.scope_panel.append(&row);
 
@@ -559,7 +583,11 @@ impl GesturesTab {
         delete.connect_clicked(move |_| t.delete_scope(&name, is_app));
     }
 
-    fn pick_window(self: &Rc<Self>, button: &gtk::Button, entries: Rc<RefCell<Vec<(gtk::Entry, gtk::Entry, gtk::Box)>>>) {
+    fn pick_window(
+        self: &Rc<Self>,
+        button: &gtk::Button,
+        entries: Rc<RefCell<Vec<(gtk::Entry, gtk::Entry, gtk::Box)>>>,
+    ) {
         let remaining = Rc::new(Cell::new(3));
         button.set_sensitive(false);
         self.say("Move the pointer over the window you mean… 3");
@@ -567,7 +595,10 @@ impl GesturesTab {
         glib::timeout_add_seconds_local(1, move || {
             remaining.set(remaining.get() - 1);
             if remaining.get() > 0 {
-                t.say(&format!("Move the pointer over the window you mean… {}", remaining.get()));
+                t.say(&format!(
+                    "Move the pointer over the window you mean… {}",
+                    remaining.get()
+                ));
                 return glib::ControlFlow::Continue;
             }
             let (t, b, entries) = (t.clone(), b.clone(), entries.clone());
@@ -577,7 +608,9 @@ impl GesturesTab {
                 match res {
                     Ok(Ok((class, title))) if !class.is_empty() => {
                         let list = entries.borrow();
-                        if let Some((ce, _, _)) = list.iter().find(|(c, _, _)| c.text().is_empty()).or(list.first()) {
+                        if let Some((ce, _, _)) =
+                            list.iter().find(|(c, _, _)| c.text().is_empty()).or(list.first())
+                        {
                             ce.set_text(&regex_escape(&class));
                         }
                         t.say(&format!(
@@ -607,10 +640,17 @@ impl GesturesTab {
             if !p.overrides.is_empty() {
                 lines.push(format!("Overrides: {}", p.overrides.join(", ")));
             }
-            if lines.is_empty() { "Nothing else is affected.".to_string() } else { lines.join("\n") }
+            if lines.is_empty() {
+                "Nothing else is affected.".to_string()
+            } else {
+                lines.join("\n")
+            }
         };
         let (buttons, detail): (Vec<&str>, String) = if is_app {
-            (vec!["Cancel", "Delete"], format!("This also removes:\n{}", describe(DeleteMode::WithContents)))
+            (
+                vec!["Cancel", "Delete"],
+                format!("This also removes:\n{}", describe(DeleteMode::WithContents)),
+            )
         } else {
             (
                 vec!["Cancel", "Move contents up", "Delete with contents"],
@@ -637,7 +677,9 @@ impl GesturesTab {
                 (Ok(2), false) => DeleteMode::WithContents,
                 _ => return,
             };
-            let ok = t.change(&format!("Deleted \"{name}\""), |e| e.delete_scope(&name, mode).map(|_| ()));
+            let ok = t.change(&format!("Deleted \"{name}\""), |e| {
+                e.delete_scope(&name, mode).map(|_| ())
+            });
             if ok {
                 t.model.borrow_mut().sel = Sel::Global;
                 t.refresh();
@@ -682,7 +724,9 @@ impl GesturesTab {
             let name_row = hbox(6);
             name_row.append(&label(&g.name));
             if g.scope != sel {
-                let from = g.scope.map_or("global".to_string(), |s| c.scopes.name(s).to_string());
+                let from = g
+                    .scope
+                    .map_or("global".to_string(), |s| c.scopes.name(s).to_string());
                 name_row.append(&dim(&format!("from {from}")));
             }
             if g.strokes.len() > 1 {
@@ -728,10 +772,13 @@ impl GesturesTab {
             Sel::Scope(s) => Some(s.clone()),
         };
         let mut idx = None;
-        let ok = self.change("New gesture: give it a name and an action, then record its shape", |e| {
-            idx = Some(e.add_gesture("New gesture", scope.as_deref(), None, &[])?);
-            Ok(())
-        });
+        let ok = self.change(
+            "New gesture: give it a name and an action, then record its shape",
+            |e| {
+                idx = Some(e.add_gesture("New gesture", scope.as_deref(), None, &[])?);
+                Ok(())
+            },
+        );
         if ok {
             self.model.borrow_mut().gesture = idx;
             self.refresh_right();
@@ -777,7 +824,9 @@ impl GesturesTab {
         let row = hbox(8);
         row.append(&dim("Belongs to:"));
         if inherited {
-            let from = g.scope.map_or("global (every window)".to_string(), |s| c.scopes.name(s).to_string());
+            let from = g.scope.map_or("global (every window)".to_string(), |s| {
+                c.scopes.name(s).to_string()
+            });
             row.append(&dim(&from));
         } else {
             row.append(&place_dd);
@@ -786,7 +835,7 @@ impl GesturesTab {
 
         // Inherited gestures: what happens in the selected group/app.
         let here_choice = Rc::new(Cell::new(0u8)); // 0 inherited, 1 own action, 2 off
-        
+
         let action_spec_shown: Option<ActionSpec> = if inherited {
             let s = sel.expect("inherited implies a selection");
             let ov = g.overrides.iter().find(|(o, _)| *o == s).map(|(_, a)| a.clone());
@@ -825,7 +874,10 @@ impl GesturesTab {
             self.editor.append(&row);
             match ov {
                 Some(Some(a)) => Some(spec_of(&a)),
-                _ => g.action_in(&m.chain()).map(spec_of).or_else(|| g.action.as_ref().map(spec_of)),
+                _ => g
+                    .action_in(&m.chain())
+                    .map(spec_of)
+                    .or_else(|| g.action.as_ref().map(spec_of)),
             }
         } else {
             g.action.as_ref().map(spec_of)
@@ -834,7 +886,11 @@ impl GesturesTab {
         // Action.
         let row = hbox(8);
         row.append(&label("Action:"));
-        let types: Vec<&str> = if inherited { ACTION_TYPES[..4].to_vec() } else { ACTION_TYPES.to_vec() };
+        let types: Vec<&str> = if inherited {
+            ACTION_TYPES[..4].to_vec()
+        } else {
+            ACTION_TYPES.to_vec()
+        };
         let type_dd = gtk::DropDown::from_strings(&types);
         let value = gtk::Entry::new();
         value.set_hexpand(true);
@@ -920,7 +976,9 @@ impl GesturesTab {
         record.set_margin_top(4);
         row.append(&record);
         if g.strokes.is_empty() {
-            row.append(&dim("No shape yet: record one, drawing with the gesture button anywhere on screen."));
+            row.append(&dim(
+                "No shape yet: record one, drawing with the gesture button anywhere on screen.",
+            ));
         }
         self.editor.append(&row);
         drop(m);
@@ -931,7 +989,10 @@ impl GesturesTab {
         let place_names: Vec<Option<String>> = {
             let m = self.model.borrow();
             let c = m.config.as_ref().expect("config");
-            place_ids.iter().map(|p| p.map(|s| c.scopes.name(s).to_string())).collect()
+            place_ids
+                .iter()
+                .map(|p| p.map(|s| c.scopes.name(s).to_string()))
+                .collect()
         };
         let t = self.clone();
         apply.connect_clicked(move |_| {
@@ -941,9 +1002,15 @@ impl GesturesTab {
                 0 => Some(ActionSpec::Command(text)),
                 1 => Some(ActionSpec::Key(text)),
                 2 => Some(ActionSpec::Keys(
-                    text.split(',').map(str::trim).filter(|s| !s.is_empty()).map(str::to_string).collect(),
+                    text.split(',')
+                        .map(str::trim)
+                        .filter(|s| !s.is_empty())
+                        .map(str::to_string)
+                        .collect(),
                 )),
-                3 => Some(ActionSpec::Button(BUTTONS[button_dd.selected() as usize].to_string())),
+                3 => Some(ActionSpec::Button(
+                    BUTTONS[button_dd.selected() as usize].to_string(),
+                )),
                 _ => None,
             };
             let new_name = name.text().trim().to_string();
@@ -956,7 +1023,9 @@ impl GesturesTab {
                 if inherited {
                     let scope = sel_name.as_deref().expect("selection");
                     let ov = match choice {
-                        1 => Some(OverrideSpec::Action(spec.ok_or_else(|| anyhow::anyhow!("choose an action"))?)),
+                        1 => Some(OverrideSpec::Action(
+                            spec.ok_or_else(|| anyhow::anyhow!("choose an action"))?,
+                        )),
                         2 => Some(OverrideSpec::Off),
                         _ => None,
                     };
@@ -990,9 +1059,20 @@ impl GesturesTab {
             if !c.get() {
                 return glib::Propagation::Proceed;
             }
-            let Some(name) = key_name(keycode) else { return glib::Propagation::Stop };
-            if ["leftctrl", "rightctrl", "leftshift", "rightshift", "leftalt", "rightalt", "leftmeta", "rightmeta"]
-                .contains(&name.as_str())
+            let Some(name) = key_name(keycode) else {
+                return glib::Propagation::Stop;
+            };
+            if [
+                "leftctrl",
+                "rightctrl",
+                "leftshift",
+                "rightshift",
+                "leftalt",
+                "rightalt",
+                "leftmeta",
+                "rightmeta",
+            ]
+            .contains(&name.as_str())
             {
                 return glib::Propagation::Stop; // wait for the actual key
             }
@@ -1059,7 +1139,10 @@ impl GesturesTab {
                         .map(|(n, s)| format!("\"{n}\" ({s:.2})"))
                         .collect();
                     if t.change("Added the shape", |e| e.add_stroke(i, &points)) && !similar.is_empty() {
-                        t.error(&format!("Added. Note: it also looks like {}; the best match wins.", similar.join(", ")));
+                        t.error(&format!(
+                            "Added. Note: it also looks like {}; the best match wins.",
+                            similar.join(", ")
+                        ));
                     }
                 }
                 Ok(Err(_)) if !was_recording => {}
@@ -1090,7 +1173,10 @@ impl GesturesTab {
 }
 
 fn g_name(m: &Model, i: usize) -> String {
-    m.config.as_ref().and_then(|c| c.gestures.get(i)).map_or(String::new(), |g| g.name.clone())
+    m.config
+        .as_ref()
+        .and_then(|c| c.gestures.get(i))
+        .map_or(String::new(), |g| g.name.clone())
 }
 
 /// Linux key name for a hardware keycode (evdev + 8).
@@ -1106,10 +1192,16 @@ fn regex_escape(s: &str) -> String {
 
 /// An app's match rules as (class, title) pairs, read from the config text.
 fn app_rules(text: &str, app: &str) -> Vec<(Option<String>, Option<String>)> {
-    let Ok(doc) = text.parse::<toml_edit::DocumentMut>() else { return Vec::new() };
-    let Some(apps) = doc.get("app").and_then(|a| a.as_array_of_tables()) else { return Vec::new() };
+    let Ok(doc) = text.parse::<toml_edit::DocumentMut>() else {
+        return Vec::new();
+    };
+    let Some(apps) = doc.get("app").and_then(|a| a.as_array_of_tables()) else {
+        return Vec::new();
+    };
     let Some(t) = apps.iter().find(|t| {
-        t.get("name").and_then(|v| v.as_str()).is_some_and(|n| n.to_lowercase() == app.to_lowercase())
+        t.get("name")
+            .and_then(|v| v.as_str())
+            .is_some_and(|n| n.to_lowercase() == app.to_lowercase())
     }) else {
         return Vec::new();
     };
@@ -1122,7 +1214,10 @@ fn app_rules(text: &str, app: &str) -> Vec<(Option<String>, Option<String>)> {
             if let Some(tl) = item.as_table_like() {
                 vec![one(tl)]
             } else if let Some(arr) = item.as_array() {
-                arr.iter().filter_map(|v| v.as_inline_table()).map(|t| one(t)).collect()
+                arr.iter()
+                    .filter_map(|v| v.as_inline_table())
+                    .map(|t| one(t))
+                    .collect()
             } else if let Some(aot) = item.as_array_of_tables() {
                 aot.iter().map(|t| one(t)).collect()
             } else {

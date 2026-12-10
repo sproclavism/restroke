@@ -52,7 +52,10 @@ pub async fn run(
         // sent to a mirror nobody listens to yet would be lost.
         tokio::time::sleep(MIRROR_SETTLE).await;
         dev.grab().context("grabbing device")?;
-        let _ = events.send(DeviceEvent::Added { path: path.clone(), name: name.clone() });
+        let _ = events.send(DeviceEvent::Added {
+            path: path.clone(),
+            name: name.clone(),
+        });
         let mut stream = dev.into_event_stream()?;
         let mut tracker = Tracker::new(cfg.borrow_and_update().clone());
         let mut frame = Vec::new();
@@ -61,7 +64,10 @@ pub async fn run(
         let far_future = tokio::time::Instant::now() + std::time::Duration::from_secs(86400 * 365);
 
         let res: Result<()> = loop {
-            let deadline = tracker.deadline().map(tokio::time::Instant::from_std).unwrap_or(far_future);
+            let deadline = tracker
+                .deadline()
+                .map(tokio::time::Instant::from_std)
+                .unwrap_or(far_future);
             tokio::select! {
                 ev = stream.next_event() => match ev {
                     Ok(ev) if ev.event_type() == EventType::SYNCHRONIZATION => {
@@ -88,7 +94,10 @@ pub async fn run(
                         }
                     }
                     Output::Stroke(points) => {
-                        let _ = events.send(DeviceEvent::Stroke { name: name.clone(), points });
+                        let _ = events.send(DeviceEvent::Stroke {
+                            name: name.clone(),
+                            points,
+                        });
                     }
                     Output::Cancelled => {
                         let _ = events.send(DeviceEvent::Cancelled { name: name.clone() });

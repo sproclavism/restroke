@@ -16,8 +16,8 @@ use crate::scopes::{Policy, Scope, ScopeId, ScopeKind, Scopes, Window, WindowMat
 use crate::stroke::{self, Stroke};
 use crate::touchpad::TouchpadSettings;
 use crate::touchpad::tracker::TpConfig;
-use crate::trail::{TrailSettings, TrailStyle};
 use crate::tracker::TrackerConfig;
+use crate::trail::{TrailSettings, TrailStyle};
 
 /// Number of points strokes are resampled to before storing/matching.
 pub const STROKE_POINTS: usize = 48;
@@ -81,7 +81,9 @@ impl DeviceFilter {
 
     pub fn allows_virtual(&self, name: &str) -> bool {
         let name = name.to_lowercase();
-        self.allow_virtual.iter().any(|s| name.contains(&s.to_lowercase()))
+        self.allow_virtual
+            .iter()
+            .any(|s| name.contains(&s.to_lowercase()))
     }
 }
 
@@ -149,7 +151,9 @@ impl RawAction {
                 if ks.is_empty() {
                     bail!("`keys` needs at least one key combination");
                 }
-                Some(Action::Keys(ks.iter().map(|k| parse_key_combo(k)).collect::<Result<_>>()?))
+                Some(Action::Keys(
+                    ks.iter().map(|k| parse_key_combo(k)).collect::<Result<_>>()?,
+                ))
             }
             (None, None, None, Some(b)) => Some(Action::Button(parse_button(b)?)),
             _ => bail!("only one of `command`, `key`, `keys` or `button` is allowed"),
@@ -219,8 +223,14 @@ impl Action {
         match self {
             Action::Command(c) => format!("command: {c}"),
             Action::Key(k) => format!("key: {}", combo(k)),
-            Action::Keys(ks) => format!("keys: {}", ks.iter().map(|k| combo(k)).collect::<Vec<_>>().join(", ")),
-            Action::Button(b) => format!("button: {}", format!("{b:?}").trim_start_matches("BTN_").to_lowercase()),
+            Action::Keys(ks) => format!(
+                "keys: {}",
+                ks.iter().map(|k| combo(k)).collect::<Vec<_>>().join(", ")
+            ),
+            Action::Button(b) => format!(
+                "button: {}",
+                format!("{b:?}").trim_start_matches("BTN_").to_lowercase()
+            ),
         }
     }
 }
@@ -284,9 +294,7 @@ pub fn default_path() -> PathBuf {
     let base = std::env::var_os("XDG_CONFIG_HOME")
         .map(PathBuf::from)
         .filter(|p| p.is_absolute())
-        .unwrap_or_else(|| {
-            PathBuf::from(std::env::var_os("HOME").unwrap_or_default()).join(".config")
-        });
+        .unwrap_or_else(|| PathBuf::from(std::env::var_os("HOME").unwrap_or_default()).join(".config"));
     base.join("restroke").join("config.toml")
 }
 
@@ -294,7 +302,11 @@ fn strokes_from(flat: &[Vec<f64>], ctx: &dyn Fn() -> String) -> Result<Vec<Strok
     let mut strokes = Vec::new();
     for (i, flat) in flat.iter().enumerate() {
         if flat.len() < 4 || flat.len() % 2 != 0 {
-            bail!("{}: stroke {} needs an even number (>= 4) of coordinates", ctx(), i + 1);
+            bail!(
+                "{}: stroke {} needs an even number (>= 4) of coordinates",
+                ctx(),
+                i + 1
+            );
         }
         let pts: Vec<(f64, f64)> = flat.chunks(2).map(|c| (c[0], c[1])).collect();
         strokes.push(Stroke::new(&pts).ok_or_else(|| anyhow!("{}: stroke {} has no length", ctx(), i + 1))?);
@@ -309,8 +321,7 @@ impl Config {
             write_default(path)?;
             eprintln!("restroke: wrote default config to {}", path.display());
         }
-        let text = std::fs::read_to_string(path)
-            .with_context(|| format!("reading {}", path.display()))?;
+        let text = std::fs::read_to_string(path).with_context(|| format!("reading {}", path.display()))?;
         Config::parse(&text).with_context(|| format!("in {}", path.display()))
     }
 
@@ -332,7 +343,10 @@ impl Config {
         let mut scopes = Scopes::default();
         let mut links = Vec::new();
         let button = |b: &Option<String>, what: &str| -> Result<Option<KeyCode>> {
-            b.as_deref().map(parse_button).transpose().with_context(|| format!("{what}: gesture_button"))
+            b.as_deref()
+                .map(parse_button)
+                .transpose()
+                .with_context(|| format!("{what}: gesture_button"))
         };
         for g in &raw.groups {
             let what = format!("group \"{}\"", g.name);
@@ -371,7 +385,9 @@ impl Config {
             }
         }
         for (id, parent, what) in links {
-            let pid = scopes.find(&parent).ok_or_else(|| anyhow!("{what}: no group called \"{parent}\""))?;
+            let pid = scopes
+                .find(&parent)
+                .ok_or_else(|| anyhow!("{what}: no group called \"{parent}\""))?;
             if matches!(scopes.get(pid).kind, ScopeKind::App(_)) {
                 bail!("{what}: \"{parent}\" is an app; only groups can contain other groups and apps");
             }
@@ -384,18 +400,30 @@ impl Config {
             let scope = match &g.scope {
                 None => None,
                 Some(name) => Some(
-                    scopes.find(name).ok_or_else(|| anyhow!("{}: no group or app called \"{name}\"", ctx()))?,
+                    scopes
+                        .find(name)
+                        .ok_or_else(|| anyhow!("{}: no group or app called \"{name}\"", ctx()))?,
                 ),
             };
-            let raw_action = RawAction { command: g.command, key: g.key, keys: g.keys, button: g.button };
+            let raw_action = RawAction {
+                command: g.command,
+                key: g.key,
+                keys: g.keys,
+                button: g.button,
+            };
             let action = raw_action.parse().with_context(ctx)?;
             if action.is_none() && g.enabled {
-                bail!("{}: needs an action (`command`, `key`, `keys` or `button`)", ctx());
+                bail!(
+                    "{}: needs an action (`command`, `key`, `keys` or `button`)",
+                    ctx()
+                );
             }
             let mut overrides = Vec::new();
             for (name, ov) in &g.overrides {
                 let what = || format!("{}: override for \"{name}\"", ctx());
-                let sid = scopes.find(name).ok_or_else(|| anyhow!("{}: no group or app with that name", what()))?;
+                let sid = scopes
+                    .find(name)
+                    .ok_or_else(|| anyhow!("{}: no group or app with that name", what()))?;
                 if let Some(own) = scope
                     && (sid == own || !scopes.is_within(sid, own))
                 {
@@ -404,14 +432,23 @@ impl Config {
                 let action = match ov {
                     RawOverride::Word(w) if w == "off" => None,
                     RawOverride::Word(w) => bail!("{}: expected \"off\" or an action, got \"{w}\"", what()),
-                    RawOverride::Action(a) => {
-                        Some(a.parse().with_context(what)?.ok_or_else(|| anyhow!("{}: needs an action", what()))?)
-                    }
+                    RawOverride::Action(a) => Some(
+                        a.parse()
+                            .with_context(what)?
+                            .ok_or_else(|| anyhow!("{}: needs an action", what()))?,
+                    ),
                 };
                 overrides.push((sid, action));
             }
             let strokes = strokes_from(&g.strokes, &ctx)?;
-            gestures.push(Gesture { name: g.name, scope, enabled: g.enabled, action, overrides, strokes });
+            gestures.push(Gesture {
+                name: g.name,
+                scope,
+                enabled: g.enabled,
+                action,
+                overrides,
+                strokes,
+            });
         }
         let touchpad_tracker = raw.touchpad.tp_config().context("[touchpad]")?;
         let trail = raw.trail.style().context("[trail]")?;
@@ -443,7 +480,10 @@ impl Config {
 
     /// Touchpad tracker settings with a window's app settings applied.
     pub fn touchpad_for(&self, policy: Policy) -> TpConfig {
-        TpConfig { enabled: policy.enabled, ..self.touchpad_tracker.clone() }
+        TpConfig {
+            enabled: policy.enabled,
+            ..self.touchpad_tracker.clone()
+        }
     }
 }
 
@@ -461,12 +501,14 @@ pub fn parse_button(s: &str) -> Result<KeyCode> {
         "task" => "BTN_TASK",
         _ => "",
     };
-    let name = if name.is_empty() { s.trim().to_uppercase() } else { name.to_string() };
+    let name = if name.is_empty() {
+        s.trim().to_uppercase()
+    } else {
+        name.to_string()
+    };
     match KeyCode::from_str(&name) {
         Ok(k) if name.starts_with("BTN_") => Ok(k),
-        _ => bail!(
-            "unknown mouse button \"{s}\" (try left, right, middle, side, extra, forward, back)"
-        ),
+        _ => bail!("unknown mouse button \"{s}\" (try left, right, middle, side, extra, forward, back)"),
     }
 }
 
@@ -543,10 +585,19 @@ pub fn rank<'a>(gestures: &'a [Gesture], stroke: &Stroke, chain: &[ScopeId]) -> 
                 .iter()
                 .map(|s| Stroke::score(stroke, s))
                 .fold(None, |best: Option<f64>, s| Some(best.map_or(s, |b| b.max(s))))?;
-            Some(Ranked { gesture: g, action, score, specificity: g.specificity(chain) })
+            Some(Ranked {
+                gesture: g,
+                action,
+                score,
+                specificity: g.specificity(chain),
+            })
         })
         .collect();
-    ranked.sort_by(|a, b| b.score.total_cmp(&a.score).then(b.specificity.cmp(&a.specificity)));
+    ranked.sort_by(|a, b| {
+        b.score
+            .total_cmp(&a.score)
+            .then(b.specificity.cmp(&a.specificity))
+    });
     ranked
 }
 
@@ -722,7 +773,10 @@ pub fn add_stroke(
                 let mut m = InlineTable::new();
                 m.insert("class", regex::escape(s).into());
                 app.insert("match", value(m));
-                doc["app"].as_array_of_tables_mut().expect("just inserted").push(app);
+                doc["app"]
+                    .as_array_of_tables_mut()
+                    .expect("just inserted")
+                    .push(app);
                 new_app = true;
                 Some(s.to_string())
             }
@@ -760,7 +814,9 @@ pub fn add_stroke(
         }
         None => {
             let Some((kind, what)) = action else {
-                bail!("no gesture named \"{name}\" yet; give an action (--command, --key, --keys or --button)");
+                bail!(
+                    "no gesture named \"{name}\" yet; give an action (--command, --key, --keys or --button)"
+                );
             };
             let mut table = Table::new();
             table.insert("name", value(name));
@@ -817,7 +873,10 @@ mod tests {
     use super::*;
 
     fn win(class: &str, title: &str) -> Window {
-        Window { class: class.into(), title: title.into() }
+        Window {
+            class: class.into(),
+            title: title.into(),
+        }
     }
 
     #[test]
@@ -844,7 +903,11 @@ mod tests {
                     || t.starts_with("key = ")
                     || t.starts_with("strokes = ")
                     || t.starts_with("override = ");
-                if l.starts_with("# ") && is_example { t.to_string() } else { l.to_string() }
+                if l.starts_with("# ") && is_example {
+                    t.to_string()
+                } else {
+                    l.to_string()
+                }
             })
             .collect::<Vec<_>>()
             .join("\n");
@@ -863,12 +926,18 @@ mod tests {
 
     #[test]
     fn key_combos() {
-        assert_eq!(parse_key_combo("alt+left").unwrap(), vec![KeyCode::KEY_LEFTALT, KeyCode::KEY_LEFT]);
+        assert_eq!(
+            parse_key_combo("alt+left").unwrap(),
+            vec![KeyCode::KEY_LEFTALT, KeyCode::KEY_LEFT]
+        );
         assert_eq!(
             parse_key_combo("Ctrl + Shift + T").unwrap(),
             vec![KeyCode::KEY_LEFTCTRL, KeyCode::KEY_LEFTSHIFT, KeyCode::KEY_T]
         );
-        assert_eq!(parse_key_combo("super+KEY_F5").unwrap(), vec![KeyCode::KEY_LEFTMETA, KeyCode::KEY_F5]);
+        assert_eq!(
+            parse_key_combo("super+KEY_F5").unwrap(),
+            vec![KeyCode::KEY_LEFTMETA, KeyCode::KEY_F5]
+        );
         assert!(parse_key_combo("ctrl+nope").is_err());
         assert!(parse_key_combo("ctrl+").is_err());
         assert!(parse_key_combo("btn_left").is_err());
@@ -896,23 +965,37 @@ mod tests {
         let c = Config::parse(seq).unwrap();
         assert_eq!(
             c.gestures[0].action,
-            Some(Action::Keys(vec![vec![KeyCode::KEY_LEFTCTRL, KeyCode::KEY_L], vec![KeyCode::KEY_F6]]))
+            Some(Action::Keys(vec![
+                vec![KeyCode::KEY_LEFTCTRL, KeyCode::KEY_L],
+                vec![KeyCode::KEY_F6]
+            ]))
         );
-        assert_eq!(c.gestures[0].action.as_ref().unwrap().describe(), "keys: ctrl+l, f6");
+        assert_eq!(
+            c.gestures[0].action.as_ref().unwrap().describe(),
+            "keys: ctrl+l, f6"
+        );
     }
 
     #[test]
     fn device_filter() {
-        let f = DeviceFilter { exclude: vec!["keychron".into()], ..Default::default() };
+        let f = DeviceFilter {
+            exclude: vec!["keychron".into()],
+            ..Default::default()
+        };
         assert!(f.allows("Logitech USB Laser Mouse"));
         assert!(!f.allows("Keychron Keychron V4 Mouse"));
-        let f = DeviceFilter { include: vec!["logitech".into()], ..Default::default() };
+        let f = DeviceFilter {
+            include: vec!["logitech".into()],
+            ..Default::default()
+        };
         assert!(!f.allows("Some Other Mouse"));
     }
 
     /// A wobbly hand-drawn horizontal line, in raw device units.
     fn wobbly_right() -> Vec<(f64, f64)> {
-        (0..120).map(|i| (i as f64 * 4.0, (i as f64 / 7.0).sin() * 6.0 + (i % 3) as f64)).collect()
+        (0..120)
+            .map(|i| (i as f64 * 4.0, (i as f64 / 7.0).sin() * 6.0 + (i % 3) as f64))
+            .collect()
     }
 
     fn right_stroke() -> Stroke {
@@ -1015,14 +1098,17 @@ strokes = [[1, 0, 0, 1]]
     fn invalid_trees_are_rejected() {
         let bad_parent = "[[group]]\nname='a'\nparent='nope'";
         assert!(Config::parse(bad_parent).is_err());
-        let app_as_parent = "[[app]]\nname='a'\nmatch={class='a'}\n[[app]]\nname='b'\ngroup='a'\nmatch={class='b'}";
+        let app_as_parent =
+            "[[app]]\nname='a'\nmatch={class='a'}\n[[app]]\nname='b'\ngroup='a'\nmatch={class='b'}";
         assert!(Config::parse(app_as_parent).is_err());
         let dup = "[[group]]\nname='a'\n[[app]]\nname='A'\nmatch={class='a'}";
         assert!(Config::parse(dup).is_err());
         let bad_in = "[[gesture]]\nname='x'\nin='nope'\nkey='a'\nstrokes=[[0,0,1,1]]";
         assert!(Config::parse(bad_in).is_err());
         // An override must be inside the gesture's own group/app.
-        let outside = format!("{TREE}\n[[gesture]]\nname='y'\nin='Zen'\nkey='a'\nstrokes=[[0,0,1,1]]\noverride={{ Browsers='off' }}");
+        let outside = format!(
+            "{TREE}\n[[gesture]]\nname='y'\nin='Zen'\nkey='a'\nstrokes=[[0,0,1,1]]\noverride={{ Browsers='off' }}"
+        );
         assert!(Config::parse(&outside).is_err());
         let bad_word = "[[gesture]]\nname='x'\nkey='a'\nstrokes=[[0,0,1,1]]\noverride={ a='of' }";
         assert!(Config::parse(&format!("[[group]]\nname='a'\n{bad_word}")).is_err());
@@ -1032,9 +1118,8 @@ strokes = [[1, 0, 0, 1]]
 
     #[test]
     fn more_specific_gesture_wins_ties_and_overrides_apply_when_ranking() {
-        let text = format!(
-            "{TREE}\n[[gesture]]\nname='Zen right'\nin='Zen'\nkey='a'\nstrokes=[[0, 0.5, 1, 0.5]]\n"
-        );
+        let text =
+            format!("{TREE}\n[[gesture]]\nname='Zen right'\nin='Zen'\nkey='a'\nstrokes=[[0, 0.5, 1, 0.5]]\n");
         let c = Config::parse(&text).unwrap();
         let chain = c.scopes.chain(&win("zen", "News"));
         let ranked = rank(&c.gestures, &right_stroke(), &chain);
@@ -1044,7 +1129,11 @@ strokes = [[1, 0, 0, 1]]
         assert_eq!(ranked[1].action.describe(), "key: ctrl+pagedown");
         // Off in Okular: not a candidate at all.
         let chain = c.scopes.chain(&win("org.kde.okular", ""));
-        assert!(rank(&c.gestures, &right_stroke(), &chain).iter().all(|r| r.gesture.name != "Next"));
+        assert!(
+            rank(&c.gestures, &right_stroke(), &chain)
+                .iter()
+                .all(|r| r.gesture.name != "Next")
+        );
     }
 
     #[test]
@@ -1057,7 +1146,10 @@ strokes = [[1, 0, 0, 1]]
 
         assert_eq!(
             add_stroke(&path, "Back", key("alt+left"), None, &pts).unwrap(),
-            Added { new_gesture: true, new_app: false }
+            Added {
+                new_gesture: true,
+                new_app: false
+            }
         );
         assert!(!add_stroke(&path, "Back", None, None, &pts).unwrap().new_gesture);
         assert!(add_stroke(&path, "Back", key("alt+left"), None, &pts).is_err());
@@ -1065,9 +1157,16 @@ strokes = [[1, 0, 0, 1]]
         // Unknown scope: an app for that class is created.
         assert_eq!(
             add_stroke(&path, "Back", key("alt+left"), Some("zen"), &pts).unwrap(),
-            Added { new_gesture: true, new_app: true }
+            Added {
+                new_gesture: true,
+                new_app: true
+            }
         );
-        assert!(!add_stroke(&path, "Back", None, Some("Zen"), &pts).unwrap().new_app);
+        assert!(
+            !add_stroke(&path, "Back", None, Some("Zen"), &pts)
+                .unwrap()
+                .new_app
+        );
         // Invalid actions never reach the file.
         let before = std::fs::read_to_string(&path).unwrap();
         assert!(add_stroke(&path, "Bad", key("nope"), None, &pts).is_err());
@@ -1079,12 +1178,26 @@ strokes = [[1, 0, 0, 1]]
             println!("{text}");
         }
         let c = Config::parse(&text).unwrap();
-        let back = c.gestures.iter().find(|g| g.name == "Back" && g.scope.is_none()).unwrap();
+        let back = c
+            .gestures
+            .iter()
+            .find(|g| g.name == "Back" && g.scope.is_none())
+            .unwrap();
         assert_eq!(back.strokes.len(), 2);
-        assert_eq!(back.action, Some(Action::Key(vec![KeyCode::KEY_LEFTALT, KeyCode::KEY_LEFT])));
-        let zen_back = c.gestures.iter().find(|g| g.name == "Back" && g.scope.is_some()).unwrap();
+        assert_eq!(
+            back.action,
+            Some(Action::Key(vec![KeyCode::KEY_LEFTALT, KeyCode::KEY_LEFT]))
+        );
+        let zen_back = c
+            .gestures
+            .iter()
+            .find(|g| g.name == "Back" && g.scope.is_some())
+            .unwrap();
         assert_eq!(zen_back.strokes.len(), 2);
-        assert_eq!(c.scopes.describe(&c.scopes.chain(&win("zen", ""))), "zen › global");
+        assert_eq!(
+            c.scopes.describe(&c.scopes.chain(&win("zen", ""))),
+            "zen › global"
+        );
         std::fs::remove_dir_all(dir).unwrap();
     }
 }

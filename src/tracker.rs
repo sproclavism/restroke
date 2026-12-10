@@ -111,7 +111,11 @@ impl FrameInfo {
 
 impl Tracker {
     pub fn new(cfg: TrackerConfig) -> Tracker {
-        Tracker { cfg, state: State::Idle, swallowed: HashSet::new() }
+        Tracker {
+            cfg,
+            state: State::Idle,
+            swallowed: HashSet::new(),
+        }
     }
 
     /// Applies a new configuration. Only takes effect while idle, so a
@@ -132,7 +136,11 @@ impl Tracker {
     /// The stroke being drawn right now (raw device units), for the trail.
     pub fn live_points(&self) -> Option<&[(f64, f64)]> {
         match &self.state {
-            State::Drawing { points, aborted: false, .. } => Some(points),
+            State::Drawing {
+                points,
+                aborted: false,
+                ..
+            } => Some(points),
             _ => None,
         }
     }
@@ -176,7 +184,13 @@ impl Tracker {
                 }
             }
 
-            State::Pending { press, buffered, pos, points, .. } => {
+            State::Pending {
+                press,
+                buffered,
+                pos,
+                points,
+                ..
+            } => {
                 if info.gesture_release {
                     // A plain click: replay it exactly as it happened.
                     out.push(Output::Forward(std::mem::take(press)));
@@ -256,9 +270,7 @@ impl Tracker {
     fn drop_swallowed_releases(&mut self, mut frame: Frame) -> Frame {
         if !self.swallowed.is_empty() {
             frame.retain(|ev| {
-                !(ev.event_type() == EventType::KEY
-                    && ev.value() == 0
-                    && self.swallowed.remove(&ev.code()))
+                !(ev.event_type() == EventType::KEY && ev.value() == 0 && self.swallowed.remove(&ev.code()))
             });
             // A frame that only had the scan code left is noise; drop it.
             if frame.iter().all(|ev| ev.event_type() == EventType::MISC) {
@@ -294,15 +306,27 @@ mod tests {
     fn mv(dx: i32, dy: i32) -> Frame {
         let mut f = Frame::new();
         if dx != 0 {
-            f.push(InputEvent::new(EventType::RELATIVE.0, RelativeAxisCode::REL_X.0, dx));
+            f.push(InputEvent::new(
+                EventType::RELATIVE.0,
+                RelativeAxisCode::REL_X.0,
+                dx,
+            ));
         }
         if dy != 0 {
-            f.push(InputEvent::new(EventType::RELATIVE.0, RelativeAxisCode::REL_Y.0, dy));
+            f.push(InputEvent::new(
+                EventType::RELATIVE.0,
+                RelativeAxisCode::REL_Y.0,
+                dy,
+            ));
         }
         f
     }
     fn wheel(v: i32) -> Frame {
-        vec![InputEvent::new(EventType::RELATIVE.0, RelativeAxisCode::REL_WHEEL.0, v)]
+        vec![InputEvent::new(
+            EventType::RELATIVE.0,
+            RelativeAxisCode::REL_WHEEL.0,
+            v,
+        )]
     }
 
     fn feed(t: &mut Tracker, frames: Vec<Frame>, now: Instant) -> Vec<Output> {
@@ -325,7 +349,12 @@ mod tests {
     #[test]
     fn idle_passes_everything_through() {
         let mut t = tracker();
-        let frames = vec![mv(3, 4), key(KeyCode::BTN_LEFT, 1), key(KeyCode::BTN_LEFT, 0), wheel(-1)];
+        let frames = vec![
+            mv(3, 4),
+            key(KeyCode::BTN_LEFT, 1),
+            key(KeyCode::BTN_LEFT, 0),
+            wheel(-1),
+        ];
         let out = feed(&mut t, frames.clone(), Instant::now());
         assert_eq!(forwarded(&out), frames);
     }
@@ -357,7 +386,13 @@ mod tests {
         );
         assert_eq!(
             out,
-            vec![Output::Stroke(vec![(0.0, 0.0), (5.0, 0.0), (10.0, 0.0), (15.0, 0.0), (15.0, 20.0)])]
+            vec![Output::Stroke(vec![
+                (0.0, 0.0),
+                (5.0, 0.0),
+                (10.0, 0.0),
+                (15.0, 0.0),
+                (15.0, 20.0)
+            ])]
         );
         assert!(t.is_idle());
     }
@@ -365,8 +400,15 @@ mod tests {
     #[test]
     fn x_and_y_in_one_frame_make_one_point() {
         let mut t = tracker();
-        let out = feed(&mut t, vec![key(BTN, 1), mv(8, 8), mv(8, 8), key(BTN, 0)], Instant::now());
-        assert_eq!(out, vec![Output::Stroke(vec![(0.0, 0.0), (8.0, 8.0), (16.0, 16.0)])]);
+        let out = feed(
+            &mut t,
+            vec![key(BTN, 1), mv(8, 8), mv(8, 8), key(BTN, 0)],
+            Instant::now(),
+        );
+        assert_eq!(
+            out,
+            vec![Output::Stroke(vec![(0.0, 0.0), (8.0, 8.0), (16.0, 16.0)])]
+        );
     }
 
     #[test]
@@ -392,7 +434,11 @@ mod tests {
         let frames = vec![key(BTN, 1), mv(1, 0), key(KeyCode::BTN_LEFT, 1)];
         let out = feed(&mut t, frames.clone(), Instant::now());
         assert_eq!(forwarded(&out), frames);
-        let out = feed(&mut t, vec![key(KeyCode::BTN_LEFT, 0), key(BTN, 0)], Instant::now());
+        let out = feed(
+            &mut t,
+            vec![key(KeyCode::BTN_LEFT, 0), key(BTN, 0)],
+            Instant::now(),
+        );
         assert_eq!(forwarded(&out), vec![key(KeyCode::BTN_LEFT, 0), key(BTN, 0)]);
         assert!(t.is_idle());
     }
@@ -423,18 +469,18 @@ mod tests {
     fn release_of_button_held_before_gesture_passes_through() {
         let mut t = tracker();
         let mut out = feed(&mut t, vec![key(KeyCode::BTN_LEFT, 1)], Instant::now());
-        out.extend(feed(
-            &mut t,
-            vec![key(BTN, 1), mv(30, 0)],
-            Instant::now(),
-        ));
+        out.extend(feed(&mut t, vec![key(BTN, 1), mv(30, 0)], Instant::now()));
         // BTN_LEFT press went through before the gesture started...
         assert_eq!(forwarded(&out), vec![key(KeyCode::BTN_LEFT, 1)]);
         // ...so its release mid-gesture must go through too.
         let out = feed(&mut t, vec![key(KeyCode::BTN_LEFT, 0)], Instant::now());
         assert_eq!(
             forwarded(&out),
-            vec![vec![InputEvent::new(EventType::KEY.0, KeyCode::BTN_LEFT.code(), 0)]]
+            vec![vec![InputEvent::new(
+                EventType::KEY.0,
+                KeyCode::BTN_LEFT.code(),
+                0
+            )]]
         );
     }
 

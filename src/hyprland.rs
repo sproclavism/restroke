@@ -18,7 +18,10 @@ pub async fn request_async(cmd: &str) -> Option<serde_json::Value> {
         s.read_to_end(&mut buf).await.ok()?;
         serde_json::from_slice(&buf).ok()
     };
-    tokio::time::timeout(Duration::from_millis(300), query).await.ok().flatten()
+    tokio::time::timeout(Duration::from_millis(300), query)
+        .await
+        .ok()
+        .flatten()
 }
 
 /// Blocking variant of a Hyprland socket request (`j/...` commands), for
@@ -47,7 +50,10 @@ pub fn cursor_monitor() -> Option<(String, (f64, f64), f64)> {
         let (x, y, scale) = (f("x")?, f("y")?, f("scale")?);
         let (mut w, mut h) = (f("width")? / scale, f("height")? / scale);
         // Rotated by 90 or 270 degrees: logical width and height swap.
-        if m.get("transform").and_then(|t| t.as_i64()).is_some_and(|t| t % 2 == 1) {
+        if m.get("transform")
+            .and_then(|t| t.as_i64())
+            .is_some_and(|t| t % 2 == 1)
+        {
             std::mem::swap(&mut w, &mut h);
         }
         if cx >= x && cx < x + w && cy >= y && cy < y + h {

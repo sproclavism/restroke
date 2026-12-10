@@ -26,13 +26,25 @@ pub fn parse_event(line: &str) -> Option<Window> {
     let data = line.strip_prefix("activewindow>>")?;
     // The class can't contain a comma; the title can.
     let (class, title) = data.split_once(',').unwrap_or((data, ""));
-    Some(Window { class: class.to_string(), title: title.to_string() })
+    Some(Window {
+        class: class.to_string(),
+        title: title.to_string(),
+    })
 }
 
 async fn current() -> Window {
     let v = crate::hyprland::request_async("j/activewindow").await;
-    let get = |k: &str| v.as_ref().and_then(|v| v.get(k)).and_then(|s| s.as_str()).unwrap_or("").to_string();
-    Window { class: get("class"), title: get("title") }
+    let get = |k: &str| {
+        v.as_ref()
+            .and_then(|v| v.get(k))
+            .and_then(|s| s.as_str())
+            .unwrap_or("")
+            .to_string()
+    };
+    Window {
+        class: get("class"),
+        title: get("title"),
+    }
 }
 
 /// Starts following the focused window. The receiver always holds the
@@ -82,7 +94,10 @@ mod tests {
     fn events() {
         assert_eq!(
             parse_event("activewindow>>zen,Cats, Dogs - YouTube"),
-            Some(Window { class: "zen".into(), title: "Cats, Dogs - YouTube".into() })
+            Some(Window {
+                class: "zen".into(),
+                title: "Cats, Dogs - YouTube".into()
+            })
         );
         assert_eq!(parse_event("activewindow>>,"), Some(Window::default()));
         assert_eq!(parse_event("workspace>>2"), None);

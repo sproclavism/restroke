@@ -22,7 +22,9 @@ pub enum Request {
     Window,
     /// Stream a report for every stroke (`restroke test`). With `dry_run`,
     /// no actions run while this connection is open.
-    Watch { dry_run: bool },
+    Watch {
+        dry_run: bool,
+    },
 }
 
 /// What happened with one stroke, for `restroke test`.
@@ -79,10 +81,16 @@ pub struct Response {
 
 impl Response {
     pub fn error(msg: impl Into<String>) -> Response {
-        Response { error: Some(msg.into()), ..Default::default() }
+        Response {
+            error: Some(msg.into()),
+            ..Default::default()
+        }
     }
     pub fn message(msg: impl Into<String>) -> Response {
-        Response { message: Some(msg.into()), ..Default::default() }
+        Response {
+            message: Some(msg.into()),
+            ..Default::default()
+        }
     }
 }
 
@@ -118,7 +126,9 @@ pub async fn bind() -> Result<UnixListener> {
 
 pub async fn serve(listener: UnixListener, tx: mpsc::UnboundedSender<Incoming>) {
     loop {
-        let Ok((stream, _)) = listener.accept().await else { continue };
+        let Ok((stream, _)) = listener.accept().await else {
+            continue;
+        };
         let tx = tx.clone();
         tokio::spawn(async move {
             let (read, mut write) = stream.into_split();
@@ -165,11 +175,15 @@ pub async fn serve(listener: UnixListener, tx: mpsc::UnboundedSender<Incoming>) 
                     if tx.send((req, Reply::Once(reply_tx))).is_err() {
                         return;
                     }
-                    let resp = reply_rx.await.unwrap_or_else(|_| Response::error("daemon is shutting down"));
+                    let resp = reply_rx
+                        .await
+                        .unwrap_or_else(|_| Response::error("daemon is shutting down"));
                     let _ = write.write_all(send(&resp).as_bytes()).await;
                 }
                 Err(e) => {
-                    let _ = write.write_all(send(&Response::error(format!("bad request: {e}"))).as_bytes()).await;
+                    let _ = write
+                        .write_all(send(&Response::error(format!("bad request: {e}"))).as_bytes())
+                        .await;
                 }
             }
         });
@@ -177,7 +191,12 @@ pub async fn serve(listener: UnixListener, tx: mpsc::UnboundedSender<Incoming>) 
 }
 
 /// Starts a `Watch` stream; returns a reader yielding one response per line.
-pub async fn watch(dry_run: bool) -> Result<(BufReader<tokio::net::unix::OwnedReadHalf>, tokio::net::unix::OwnedWriteHalf)> {
+pub async fn watch(
+    dry_run: bool,
+) -> Result<(
+    BufReader<tokio::net::unix::OwnedReadHalf>,
+    tokio::net::unix::OwnedWriteHalf,
+)> {
     let stream = UnixStream::connect(socket_path())
         .await
         .context("restroke daemon is not running (start it with `restroke run`)")?;

@@ -84,7 +84,12 @@ impl TpState {
     pub fn new(num_slots: usize) -> TpState {
         let mut slot = [0; MT_COUNT];
         slot[TRACKING] = -1;
-        TpState { cur_slot: 0, slots: vec![slot; num_slots.max(1)], abs: [0; ABS_SINGLE], keys: BTreeSet::new() }
+        TpState {
+            cur_slot: 0,
+            slots: vec![slot; num_slots.max(1)],
+            abs: [0; ABS_SINGLE],
+            keys: BTreeSet::new(),
+        }
     }
 
     pub fn apply(&mut self, ev: &InputEvent) {
@@ -151,10 +156,10 @@ impl TpState {
 
     /// Position of the first active touch, falling back to ABS_X/ABS_Y.
     fn position(&self) -> (i32, i32) {
-        self.touches()
-            .next()
-            .map(|(_, _, x, y)| (x, y))
-            .unwrap_or((self.abs[AbsoluteAxisCode::ABS_X.0 as usize], self.abs[AbsoluteAxisCode::ABS_Y.0 as usize]))
+        self.touches().next().map(|(_, _, x, y)| (x, y)).unwrap_or((
+            self.abs[AbsoluteAxisCode::ABS_X.0 as usize],
+            self.abs[AbsoluteAxisCode::ABS_Y.0 as usize],
+        ))
     }
 
     /// Events that turn `self` into `target`.
@@ -215,11 +220,23 @@ enum State {
         starts: HashMap<(usize, i32), (i32, i32)>,
     },
     /// Trigger tap seen and held back; waiting for the drawing touch.
-    TapWait { base: TpState, frames: Vec<Frame>, deadline: Instant },
+    TapWait {
+        base: TpState,
+        frames: Vec<Frame>,
+        deadline: Instant,
+    },
     /// Touch after the trigger tap; gesture if it moves far enough.
-    Second { base: TpState, frames: Vec<Frame>, start: Instant, origin: (f64, f64) },
+    Second {
+        base: TpState,
+        frames: Vec<Frame>,
+        start: Instant,
+        origin: (f64, f64),
+    },
     /// Swallowing the sequence and recording the stroke.
-    Drawing { points: Vec<(f64, f64)>, aborted: bool },
+    Drawing {
+        points: Vec<(f64, f64)>,
+        aborted: bool,
+    },
 }
 
 #[derive(Debug)]
@@ -237,7 +254,13 @@ impl TpTracker {
     /// `initial` is the device's current state, which the mirror was created
     /// with.
     pub fn new(cfg: TpConfig, geo: Geometry, initial: TpState) -> TpTracker {
-        TpTracker { cfg, geo, phys: initial.clone(), mirror: initial, state: State::Idle }
+        TpTracker {
+            cfg,
+            geo,
+            phys: initial.clone(),
+            mirror: initial,
+            state: State::Idle,
+        }
     }
 
     pub fn set_config(&mut self, cfg: TpConfig) -> bool {
@@ -260,7 +283,10 @@ impl TpTracker {
     /// The stroke being drawn right now (millimetres), for the trail.
     pub fn live_points(&self) -> Option<&[(f64, f64)]> {
         match &self.state {
-            State::Drawing { points, aborted: false } => Some(points),
+            State::Drawing {
+                points,
+                aborted: false,
+            } => Some(points),
             _ => None,
         }
     }
@@ -281,7 +307,11 @@ impl TpTracker {
         match std::mem::replace(&mut self.state, State::Idle) {
             State::Probe { base, frames, .. } | State::Second { base, frames, .. } => {
                 self.emit(&base, frames, out);
-                self.state = if self.phys.released() { State::Idle } else { State::Passthrough };
+                self.state = if self.phys.released() {
+                    State::Idle
+                } else {
+                    State::Passthrough
+                };
             }
             State::TapWait { base, frames, .. } => self.emit(&base, frames, out),
             other => self.state = other,
@@ -325,7 +355,13 @@ impl TpTracker {
                     for (slot, id, x, y) in self.phys.touches() {
                         starts.insert((slot, id), (x, y));
                     }
-                    self.state = State::Probe { base: before, frames: vec![frame], start: now, max_fingers: fingers, starts };
+                    self.state = State::Probe {
+                        base: before,
+                        frames: vec![frame],
+                        start: now,
+                        max_fingers: fingers,
+                        starts,
+                    };
                 } else {
                     self.emit(&before, vec![frame], out);
                     if !self.phys.released() {
@@ -341,7 +377,13 @@ impl TpTracker {
                 }
             }
 
-            State::Probe { base, mut frames, start, mut max_fingers, mut starts } => {
+            State::Probe {
+                base,
+                mut frames,
+                start,
+                mut max_fingers,
+                mut starts,
+            } => {
                 frames.push(frame);
                 max_fingers = max_fingers.max(fingers);
                 let mut moved = false;
@@ -361,20 +403,39 @@ impl TpTracker {
                     }
                 } else if fingers == 0 {
                     if max_fingers == self.cfg.tap_fingers {
-                        self.state = State::TapWait { base, frames, deadline: now + self.cfg.tap_wait };
+                        self.state = State::TapWait {
+                            base,
+                            frames,
+                            deadline: now + self.cfg.tap_wait,
+                        };
                     } else {
                         self.emit(&base, frames, out); // some other tap
                     }
                 } else {
-                    self.state = State::Probe { base, frames, start, max_fingers, starts };
+                    self.state = State::Probe {
+                        base,
+                        frames,
+                        start,
+                        max_fingers,
+                        starts,
+                    };
                 }
             }
 
-            State::TapWait { base, mut frames, deadline } => {
+            State::TapWait {
+                base,
+                mut frames,
+                deadline,
+            } => {
                 frames.push(frame);
                 if fingers == 1 && !self.phys.clicked() && now < deadline {
                     let origin = self.mm(self.phys.position());
-                    self.state = State::Second { base, frames, start: now, origin };
+                    self.state = State::Second {
+                        base,
+                        frames,
+                        start: now,
+                        origin,
+                    };
                 } else {
                     self.emit(&base, frames, out);
                     if !self.phys.released() {
@@ -383,7 +444,12 @@ impl TpTracker {
                 }
             }
 
-            State::Second { base, mut frames, start, origin } => {
+            State::Second {
+                base,
+                mut frames,
+                start,
+                origin,
+            } => {
                 frames.push(frame);
                 let pos = self.mm(self.phys.position());
                 if fingers > 1 || self.phys.clicked() || now >= start + self.cfg.hold_timeout {
@@ -395,13 +461,24 @@ impl TpTracker {
                     self.emit(&base, frames, out); // tap, then another tap
                 } else if (pos.0 - origin.0).hypot(pos.1 - origin.1) > self.cfg.start_distance_mm {
                     // A gesture: the tap and this touch never reach the mirror.
-                    self.state = State::Drawing { points: vec![origin, pos], aborted: false };
+                    self.state = State::Drawing {
+                        points: vec![origin, pos],
+                        aborted: false,
+                    };
                 } else {
-                    self.state = State::Second { base, frames, start, origin };
+                    self.state = State::Second {
+                        base,
+                        frames,
+                        start,
+                        origin,
+                    };
                 }
             }
 
-            State::Drawing { mut points, mut aborted } => {
+            State::Drawing {
+                mut points,
+                mut aborted,
+            } => {
                 aborted |= fingers > 1 || self.phys.clicked();
                 if fingers >= 1 {
                     let pos = self.mm(self.phys.position());
@@ -410,7 +487,11 @@ impl TpTracker {
                     }
                 }
                 if self.phys.released() {
-                    out.push(if aborted { TpOutput::Cancelled } else { TpOutput::Stroke(points) });
+                    out.push(if aborted {
+                        TpOutput::Cancelled
+                    } else {
+                        TpOutput::Stroke(points)
+                    });
                 } else {
                     self.state = State::Drawing { points, aborted };
                 }
@@ -434,7 +515,10 @@ mod tests {
                 hold_timeout: Duration::from_millis(250),
                 enabled: true,
             },
-            Geometry { res_x: RES, res_y: RES },
+            Geometry {
+                res_x: RES,
+                res_y: RES,
+            },
             TpState::new(4),
         )
     }
@@ -451,7 +535,10 @@ mod tests {
 
     impl Pad {
         fn new() -> Pad {
-            Pad { state: TpState::new(4), next_id: 100 }
+            Pad {
+                state: TpState::new(4),
+                next_id: 100,
+            }
         }
 
         /// Builds a frame from the desired touches [(slot, x, y)], emitting
@@ -485,7 +572,9 @@ mod tests {
             }
             // Kernel-style slot handling: the slot event is only sent with data.
             let mut f = self.state.diff_to(&target);
-            if f.last().is_some_and(|e| e.event_type() == EventType::ABSOLUTE && e.code() == SLOT) {
+            if f.last()
+                .is_some_and(|e| e.event_type() == EventType::ABSOLUTE && e.code() == SLOT)
+            {
                 f.pop();
                 target.cur_slot = self.state.cur_slot;
                 for e in &f {
@@ -509,7 +598,12 @@ mod tests {
 
     impl Run {
         fn new() -> Run {
-            Run { t: tracker(), pad: Pad::new(), now: Instant::now(), out: Vec::new() }
+            Run {
+                t: tracker(),
+                pad: Pad::new(),
+                now: Instant::now(),
+                out: Vec::new(),
+            }
         }
         fn send(&mut self, touches: &[(usize, i32, i32)]) {
             self.send_click(touches, false);
@@ -527,7 +621,10 @@ mod tests {
             std::mem::take(&mut self.out)
         }
         fn emitted(&mut self) -> usize {
-            self.take().iter().filter(|o| matches!(o, TpOutput::Emit(_))).count()
+            self.take()
+                .iter()
+                .filter(|o| matches!(o, TpOutput::Emit(_)))
+                .count()
         }
         fn two_finger_tap(&mut self) {
             self.send(&[(0, 300, 300)]);
@@ -714,7 +811,8 @@ mod tests {
         // X position from the swallowed touch.
         match out.first() {
             Some(TpOutput::Emit(sync)) => assert!(
-                sync.iter().any(|e| e.code() == AbsoluteAxisCode::ABS_MT_POSITION_X.0 && e.value() == 700),
+                sync.iter()
+                    .any(|e| e.code() == AbsoluteAxisCode::ABS_MT_POSITION_X.0 && e.value() == 700),
                 "{sync:?}"
             ),
             o => panic!("expected sync frame, got {o:?}"),

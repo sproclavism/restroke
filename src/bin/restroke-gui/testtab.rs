@@ -57,16 +57,24 @@ impl TestTab {
         placeholder.set_margin_top(20);
         placeholder.set_halign(Align::Center);
         reports.set_placeholder(Some(&placeholder));
-        let reports_scroll = gtk::ScrolledWindow::builder().child(&reports).vexpand(true).build();
+        let reports_scroll = gtk::ScrolledWindow::builder()
+            .child(&reports)
+            .vexpand(true)
+            .build();
 
         let similar_head = gtk::Box::new(Orientation::Horizontal, 12);
         similar_head.append(&label("Similar gestures"));
         let find = gtk::Button::with_label("Find similar gestures");
         similar_head.append(&find);
-        similar_head.append(&dim("pairs of shapes above the match threshold, which may be confused where both apply"));
+        similar_head.append(&dim(
+            "pairs of shapes above the match threshold, which may be confused where both apply",
+        ));
         let similar = gtk::ListBox::new();
         similar.set_selection_mode(gtk::SelectionMode::None);
-        let similar_scroll = gtk::ScrolledWindow::builder().child(&similar).min_content_height(160).build();
+        let similar_scroll = gtk::ScrolledWindow::builder()
+            .child(&similar)
+            .min_content_height(160)
+            .build();
 
         let root = gtk::Box::new(Orientation::Vertical, 10);
         root.set_margin_start(12);
@@ -142,7 +150,10 @@ impl TestTab {
                                 }
                             }
                             Err(_) => {
-                                inbox.lock().unwrap().push(Err("Not watching: the connection to restroke ended.".into()));
+                                inbox
+                                    .lock()
+                                    .unwrap()
+                                    .push(Err("Not watching: the connection to restroke ended.".into()));
                                 return;
                             }
                         }
@@ -174,7 +185,11 @@ impl TestTab {
         if r.window_title.chars().count() > 60 {
             title.push('…');
         }
-        let window = if r.window_class.is_empty() { "(no window info)".to_string() } else { r.window_class.clone() };
+        let window = if r.window_class.is_empty() {
+            "(no window info)".to_string()
+        } else {
+            r.window_class.clone()
+        };
         col.append(&label(&format!("{window} \"{title}\"  →  {}", r.applies)));
         match r.note.as_str() {
             "cancelled" => col.append(&dim("cancelled (another button was pressed while drawing)")),
@@ -209,7 +224,10 @@ impl TestTab {
                 }
                 match &r.matched {
                     None if r.candidates.is_empty() => col.append(&dim("no gestures apply here")),
-                    None => col.append(&dim(&format!("no match (needs a score above {:.2})", r.min_score))),
+                    None => col.append(&dim(&format!(
+                        "no match (needs a score above {:.2})",
+                        r.min_score
+                    ))),
                     Some(_) if !r.ran => col.append(&dim("not run (test mode)")),
                     Some(_) => {}
                 }
@@ -251,9 +269,13 @@ impl TestTab {
         }
         pairs.sort_by(|x, y| y.0.total_cmp(&x.0));
         if pairs.is_empty() {
-            self.similar.append(&dim("No two gestures have shapes this similar."));
+            self.similar
+                .append(&dim("No two gestures have shapes this similar."));
         }
-        let place = |g: &restroke::config::Gesture| g.scope.map_or("global".to_string(), |s| c.scopes.name(s).to_string());
+        let place = |g: &restroke::config::Gesture| {
+            g.scope
+                .map_or("global".to_string(), |s| c.scopes.name(s).to_string())
+        };
         for (s, a, sa, b, sb) in pairs.into_iter().take(40) {
             let row = gtk::Box::new(Orientation::Horizontal, 8);
             row.set_margin_top(2);

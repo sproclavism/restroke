@@ -47,7 +47,12 @@ fn spin(min: f64, max: f64, step: f64, digits: u32, value: f64) -> gtk::SpinButt
 
 fn color_button(c: Rgba) -> gtk::ColorDialogButton {
     let b = gtk::ColorDialogButton::new(Some(gtk::ColorDialog::new()));
-    b.set_rgba(&gdk::RGBA::new(c.0 as f32 / 255.0, c.1 as f32 / 255.0, c.2 as f32 / 255.0, c.3 as f32 / 255.0));
+    b.set_rgba(&gdk::RGBA::new(
+        c.0 as f32 / 255.0,
+        c.1 as f32 / 255.0,
+        c.2 as f32 / 255.0,
+        c.3 as f32 / 255.0,
+    ));
     b.set_halign(Align::Start);
     b
 }
@@ -55,7 +60,11 @@ fn color_button(c: Rgba) -> gtk::ColorDialogButton {
 fn hex(rgba: &gdk::RGBA) -> String {
     let c = |v: f32| (v.clamp(0.0, 1.0) * 255.0).round() as u8;
     let (r, g, b, a) = (c(rgba.red()), c(rgba.green()), c(rgba.blue()), c(rgba.alpha()));
-    if a == 255 { format!("#{r:02x}{g:02x}{b:02x}") } else { format!("#{r:02x}{g:02x}{b:02x}{a:02x}") }
+    if a == 255 {
+        format!("#{r:02x}{g:02x}{b:02x}")
+    } else {
+        format!("#{r:02x}{g:02x}{b:02x}{a:02x}")
+    }
 }
 
 fn rgba_hex(c: Rgba) -> String {
@@ -101,7 +110,11 @@ impl Section {
 }
 
 fn number(v: f64) -> Value {
-    if v.fract() == 0.0 && v.abs() < 1e12 { Value::from(v as i64) } else { Value::from((v * 1000.0).round() / 1000.0) }
+    if v.fract() == 0.0 && v.abs() < 1e12 {
+        Value::from(v as i64)
+    } else {
+        Value::from((v * 1000.0).round() / 1000.0)
+    }
 }
 
 fn list_value(text: &str) -> Value {
@@ -116,7 +129,13 @@ impl SettingsTab {
         content.set_margin_top(12);
         content.set_margin_bottom(16);
         let root = gtk::ScrolledWindow::builder().child(&content).build();
-        let tab = Rc::new(SettingsTab { root, model, gestures, content, feedback: label("") });
+        let tab = Rc::new(SettingsTab {
+            root,
+            model,
+            gestures,
+            content,
+            feedback: label(""),
+        });
         tab.rebuild();
         tab
     }
@@ -138,16 +157,30 @@ impl SettingsTab {
         // Gesture recognition.
         let mut s = Section::new("Gestures", None);
         let button = gtk::DropDown::from_strings(&BUTTONS);
-        let cur = format!("{:?}", c.tracker.button).trim_start_matches("BTN_").to_lowercase();
+        let cur = format!("{:?}", c.tracker.button)
+            .trim_start_matches("BTN_")
+            .to_lowercase();
         button.set_selected(BUTTONS.iter().position(|b| *b == cur).unwrap_or(2) as u32);
         button.set_halign(Align::Start);
         s.row("Gesture button", &button, "hold it and draw");
         let start = spin(1.0, 1000.0, 1.0, 0, c.tracker.start_distance);
-        s.row("Start distance", &start, "how far (mouse units) to move before it's a gesture");
+        s.row(
+            "Start distance",
+            &start,
+            "how far (mouse units) to move before it's a gesture",
+        );
         let hold = spin(50.0, 3000.0, 10.0, 0, c.tracker.hold_timeout.as_millis() as f64);
-        s.row("Hold timeout (ms)", &hold, "holding still this long = a normal press or drag");
+        s.row(
+            "Hold timeout (ms)",
+            &hold,
+            "holding still this long = a normal press or drag",
+        );
         let score = spin(0.3, 0.99, 0.01, 2, c.min_score);
-        s.row("Minimum score", &score, "how closely a shape must match (easystroke used 0.70)");
+        s.row(
+            "Minimum score",
+            &score,
+            "how closely a shape must match (easystroke used 0.70)",
+        );
         self.content.append(&s.frame);
 
         // Trail.
@@ -165,7 +198,11 @@ impl SettingsTab {
         let width = spin(0.5, 50.0, 0.5, 1, t.width);
         s.row("Line width", &width, "logical pixels");
         let scale = spin(0.1, 10.0, 0.1, 2, t.scale);
-        s.row("Size", &scale, "how large the trail is drawn relative to your movement");
+        s.row(
+            "Size",
+            &scale,
+            "how large the trail is drawn relative to your movement",
+        );
         let fade = spin(0.0, 5000.0, 50.0, 0, t.fade.as_millis() as f64);
         s.row("Fade out (ms)", &fade, "");
         let show_name = gtk::CheckButton::with_label("Show the gesture's name on a match");
@@ -174,7 +211,11 @@ impl SettingsTab {
         let font = gtk::Entry::new();
         font.set_text(&t.font);
         font.set_placeholder_text(Some("system bold sans-serif"));
-        s.row("Font", &font, "a font file or fontconfig pattern, e.g. \"Noto Sans:bold\"");
+        s.row(
+            "Font",
+            &font,
+            "a font file or fontconfig pattern, e.g. \"Noto Sans:bold\"",
+        );
         let font_size = spin(6.0, 72.0, 1.0, 0, t.font_size);
         s.row("Font size", &font_size, "");
         self.content.append(&s.frame);
@@ -183,7 +224,9 @@ impl SettingsTab {
         let tp = &c.touchpad;
         let mut s = Section::new(
             "Touchpad",
-            Some("Tap with fingers, then touch again and draw. Turning it on or off takes effect after restarting restroke."),
+            Some(
+                "Tap with fingers, then touch again and draw. Turning it on or off takes effect after restarting restroke.",
+            ),
         );
         let tp_on = gtk::CheckButton::with_label("Touchpad gestures");
         tp_on.set_active(tp.enabled);
@@ -191,27 +234,46 @@ impl SettingsTab {
         let fingers = spin(1.0, 5.0, 1.0, 0, tp.tap_fingers as f64);
         s.row("Tap fingers", &fingers, "2 = the right-click tap");
         let wait = spin(50.0, 1000.0, 10.0, 0, tp.tap_wait_ms as f64);
-        s.row("Tap wait (ms)", &wait, "the drawing touch must start this soon after the tap");
+        s.row(
+            "Tap wait (ms)",
+            &wait,
+            "the drawing touch must start this soon after the tap",
+        );
         let tp_start = spin(0.5, 50.0, 0.5, 1, tp.start_distance_mm);
         s.row("Start distance (mm)", &tp_start, "");
         let tp_hold = spin(50.0, 3000.0, 10.0, 0, tp.hold_timeout_ms as f64);
-        s.row("Hold timeout (ms)", &tp_hold, "tap + holding still this long = tap-and-drag");
+        s.row(
+            "Hold timeout (ms)",
+            &tp_hold,
+            "tap + holding still this long = tap-and-drag",
+        );
         self.content.append(&s.frame);
 
         // Devices.
         let d = &c.devices;
-        let mut s = Section::new("Devices", Some("Changes here take effect after restarting restroke."));
+        let mut s = Section::new(
+            "Devices",
+            Some("Changes here take effect after restarting restroke."),
+        );
         let include = gtk::Entry::new();
         include.set_text(&d.include.join(", "));
         include.set_placeholder_text(Some("all mice"));
         include.set_hexpand(true);
-        s.row("Only these", &include, "names containing any of these (comma separated)");
+        s.row(
+            "Only these",
+            &include,
+            "names containing any of these (comma separated)",
+        );
         let exclude = gtk::Entry::new();
         exclude.set_text(&d.exclude.join(", "));
         s.row("Never these", &exclude, "");
         let allow_virtual = gtk::Entry::new();
         allow_virtual.set_text(&d.allow_virtual.join(", "));
-        s.row("Virtual devices", &allow_virtual, "virtual mice to take over anyway");
+        s.row(
+            "Virtual devices",
+            &allow_virtual,
+            "virtual mice to take over anyway",
+        );
         let devices = gtk::Box::new(Orientation::Vertical, 2);
         devices.set_margin_start(12);
         for (node, name, verdict) in scan_devices(c) {
@@ -305,7 +367,11 @@ impl SettingsTab {
                 self.say(
                     &format!(
                         "Saved {n} setting(s).{}",
-                        if restart { " Some of them take effect after restarting restroke." } else { "" }
+                        if restart {
+                            " Some of them take effect after restarting restroke."
+                        } else {
+                            ""
+                        }
                     ),
                     false,
                 );
@@ -323,7 +389,9 @@ impl SettingsTab {
     }
 
     fn import(self: &Rc<Self>) {
-        let Some(window) = self.root.root().and_downcast::<gtk::Window>() else { return };
+        let Some(window) = self.root.root().and_downcast::<gtk::Window>() else {
+            return;
+        };
         let filter = gtk::FileFilter::new();
         filter.set_name(Some("easystroke export (JSON)"));
         filter.add_pattern("*.json");
@@ -382,7 +450,10 @@ impl SettingsTab {
                 Ok(backup) => {
                     reload_daemon();
                     tab.after_change();
-                    tab.say(&format!("Imported. Backup of the previous config: {}", backup.display()), false);
+                    tab.say(
+                        &format!("Imported. Backup of the previous config: {}", backup.display()),
+                        false,
+                    );
                 }
                 Err(e) => tab.say(&format!("{e:#}"), true),
             }
@@ -422,7 +493,9 @@ impl Snapshot {
         let t = &c.trail;
         let tp = &c.touchpad;
         Snapshot {
-            button: format!("{:?}", c.tracker.button).trim_start_matches("BTN_").to_lowercase(),
+            button: format!("{:?}", c.tracker.button)
+                .trim_start_matches("BTN_")
+                .to_lowercase(),
             start: c.tracker.start_distance,
             hold: c.tracker.hold_timeout.as_millis() as f64,
             score: c.min_score,
@@ -471,7 +544,12 @@ impl Snapshot {
         other!(trail_on, "trail", "enabled", new.trail_on.into());
         other!(color, "trail", "color", new.color.as_str().into());
         other!(matched, "trail", "matched_color", new.matched.as_str().into());
-        other!(unmatched, "trail", "unmatched_color", new.unmatched.as_str().into());
+        other!(
+            unmatched,
+            "trail",
+            "unmatched_color",
+            new.unmatched.as_str().into()
+        );
         num!(width, "trail", "width");
         num!(scale, "trail", "scale");
         num!(fade, "trail", "fade_ms");
@@ -485,7 +563,12 @@ impl Snapshot {
         num!(tp_hold, "touchpad", "hold_timeout_ms");
         other!(include, "devices", "include", list_value(&new.include));
         other!(exclude, "devices", "exclude", list_value(&new.exclude));
-        other!(allow_virtual, "devices", "allow_virtual", list_value(&new.allow_virtual));
+        other!(
+            allow_virtual,
+            "devices",
+            "allow_virtual",
+            list_value(&new.allow_virtual)
+        );
         out
     }
 }
@@ -505,7 +588,11 @@ fn scan_devices(c: &Config) -> Vec<(String, String, String)> {
                     Verdict::Filtered => "excluded",
                     Verdict::Virtual | Verdict::NotAMouse => continue,
                 };
-                out.push((node.display().to_string(), dev.name().unwrap_or("?").to_string(), what.to_string()));
+                out.push((
+                    node.display().to_string(),
+                    dev.name().unwrap_or("?").to_string(),
+                    what.to_string(),
+                ));
             }
             Err(e) if e.kind() == std::io::ErrorKind::PermissionDenied => denied += 1,
             Err(_) => {}

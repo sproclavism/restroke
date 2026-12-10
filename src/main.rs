@@ -118,14 +118,27 @@ async fn main() {
 
 async fn real_main() -> Result<()> {
     match Cli::parse().command {
-        Command::Run { config, exit_after, verbose } => {
+        Command::Run {
+            config,
+            exit_after,
+            verbose,
+        } => {
             restroke::set_verbose(verbose);
             restroke::daemon::run(&config.path(), exit_after.map(Duration::from_secs)).await
         }
-        Command::Record { name, action, scope, config } => record(&config.path(), &name, action, scope).await,
+        Command::Record {
+            name,
+            action,
+            scope,
+            config,
+        } => record(&config.path(), &name, action, scope).await,
         Command::List { config } => list(&config.path()),
         Command::Devices { config } => show_devices(&config.path()),
-        Command::ImportEasystroke { export, dry_run, config } => {
+        Command::ImportEasystroke {
+            export,
+            dry_run,
+            config,
+        } => {
             // Only the default config is the one a running daemon uses.
             let reload = config.config.is_none();
             import(&export, dry_run, &config.path(), reload).await
@@ -144,12 +157,7 @@ async fn real_main() -> Result<()> {
     }
 }
 
-async fn record(
-    path: &std::path::Path,
-    name: &str,
-    action: ActionArgs,
-    scope: Option<String>,
-) -> Result<()> {
+async fn record(path: &std::path::Path, name: &str, action: ActionArgs, scope: Option<String>) -> Result<()> {
     // Validate before asking the user to draw anything.
     let action: Option<(&str, toml_edit::Value)> = match action {
         ActionArgs { command: Some(c), .. } => Some(("command", c.into())),
@@ -175,9 +183,9 @@ async fn record(
     let scope_id = scope.as_deref().and_then(|s| cfg.scopes.find(s));
     let exists = cfg.gestures.iter().any(|g| g.name == name && g.scope == scope_id);
     match (&action, exists) {
-        (Some(_), true) => bail!(
-            "gesture \"{name}\" already exists; run without an action to add another stroke to it"
-        ),
+        (Some(_), true) => {
+            bail!("gesture \"{name}\" already exists; run without an action to add another stroke to it")
+        }
         (None, false) => bail!("no gesture \"{name}\" yet; give --command, --key, --keys or --button"),
         _ => {}
     }
@@ -272,7 +280,11 @@ fn print_report(r: &ipc::StrokeReport) {
     if r.window_title.chars().count() > 60 {
         title.push('…');
     }
-    let window = if r.window_class.is_empty() { "(no window info)".to_string() } else { r.window_class.clone() };
+    let window = if r.window_class.is_empty() {
+        "(no window info)".to_string()
+    } else {
+        r.window_class.clone()
+    };
     println!("{window} \"{title}\"  →  {}", r.applies);
     match r.note.as_str() {
         "cancelled" => println!("  cancelled (another button was pressed while drawing)"),
@@ -280,7 +292,11 @@ fn print_report(r: &ipc::StrokeReport) {
         "recorded" => println!("  recorded by `restroke record`"),
         _ => {
             for (i, c) in r.candidates.iter().enumerate() {
-                let mark = if i == 0 && r.matched.as_deref() == Some(c.name.as_str()) { "✔" } else { " " };
+                let mark = if i == 0 && r.matched.as_deref() == Some(c.name.as_str()) {
+                    "✔"
+                } else {
+                    " "
+                };
                 println!("  {mark} {:.2}  {}  [{}]  {}", c.score, c.name, c.place, c.action);
             }
             match &r.matched {
@@ -301,9 +317,16 @@ fn list(path: &std::path::Path) -> Result<()> {
     println!("{} (gesture button {:?})", path.display(), cfg.tracker.button);
 
     let gesture_line = |g: &config::Gesture, indent: &str| {
-        let action = g.action.as_ref().map_or("(no action)".to_string(), |a| a.describe());
+        let action = g
+            .action
+            .as_ref()
+            .map_or("(no action)".to_string(), |a| a.describe());
         let off = if g.enabled { "" } else { "  [disabled]" };
-        println!("{indent}  {}: {action} ({} stroke(s)){off}", g.name, g.strokes.len());
+        println!(
+            "{indent}  {}: {action} ({} stroke(s)){off}",
+            g.name,
+            g.strokes.len()
+        );
         for (sid, ov) in &g.overrides {
             let what = ov.as_ref().map_or("off".to_string(), |a| a.describe());
             println!("{indent}      in {}: {what}", cfg.scopes.name(*sid));
@@ -328,7 +351,11 @@ fn list(path: &std::path::Path) -> Result<()> {
             if let Some(b) = s.gesture_button {
                 notes.push(format!("button {b:?}"));
             }
-            let notes = if notes.is_empty() { String::new() } else { format!(" ({})", notes.join(", ")) };
+            let notes = if notes.is_empty() {
+                String::new()
+            } else {
+                format!(" ({})", notes.join(", "))
+            };
             println!("{indent}{kind} {}{notes}", s.name);
             for g in cfg.gestures.iter().filter(|g| g.scope == Some(id)) {
                 gesture_line(g, &indent);
@@ -385,7 +412,10 @@ fn show_devices(path: &std::path::Path) -> Result<()> {
         );
     }
     if !std::fs::metadata("/dev/uinput").is_ok_and(|_| {
-        std::fs::OpenOptions::new().write(true).open("/dev/uinput").is_ok()
+        std::fs::OpenOptions::new()
+            .write(true)
+            .open("/dev/uinput")
+            .is_ok()
     }) {
         println!("No write access to /dev/uinput.");
     }

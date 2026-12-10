@@ -76,7 +76,9 @@ impl Model {
 
     /// Re-reads the file if someone else changed it; returns whether it did.
     pub fn reload_if_changed(&mut self) -> bool {
-        let Ok(text) = std::fs::read_to_string(&self.path) else { return false };
+        let Ok(text) = std::fs::read_to_string(&self.path) else {
+            return false;
+        };
         if text == self.text {
             return false;
         }
@@ -115,7 +117,9 @@ impl Model {
 
     /// Restores the file as it was before the last change.
     pub fn undo(&mut self) -> Result<()> {
-        let Some(prev) = self.undo.pop() else { return Ok(()) };
+        let Some(prev) = self.undo.pop() else {
+            return Ok(());
+        };
         std::fs::write(&self.path, &prev)?;
         self.set_text(prev);
         Ok(())

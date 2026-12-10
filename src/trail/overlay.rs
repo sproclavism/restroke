@@ -8,6 +8,7 @@
 
 use std::time::{Duration, Instant};
 
+use ab_glyph::FontVec;
 use anyhow::{Context, Result, anyhow};
 use smithay_client_toolkit::compositor::{CompositorHandler, CompositorState, Region};
 use smithay_client_toolkit::output::{OutputHandler, OutputState};
@@ -23,8 +24,9 @@ use smithay_client_toolkit::shell::wlr_layer::{
 use smithay_client_toolkit::shm::slot::{Buffer, SlotPool};
 use smithay_client_toolkit::shm::{Shm, ShmHandler};
 use smithay_client_toolkit::{delegate_registry, registry_handlers};
-use ab_glyph::FontVec;
-use tiny_skia::{Color, LineCap, LineJoin, Paint, PathBuilder, Pixmap, PixmapMut, PixmapPaint, Stroke, Transform};
+use tiny_skia::{
+    Color, LineCap, LineJoin, Paint, PathBuilder, Pixmap, PixmapMut, PixmapPaint, Stroke, Transform,
+};
 use wayland_client::globals::registry_queue_init;
 use wayland_client::protocol::{wl_output, wl_shm, wl_surface};
 use wayland_client::{Connection, QueueHandle};
@@ -47,8 +49,8 @@ pub fn run(rx: Channel<TrailCmd>, style: TrailStyle) -> Result<()> {
         .map_err(|e| anyhow!("{}", e.error))?;
 
     let compositor = CompositorState::bind(&globals, &qh)?;
-    let layer_shell = LayerShell::bind(&globals, &qh)
-        .context("the compositor doesn't support the layer-shell protocol")?;
+    let layer_shell =
+        LayerShell::bind(&globals, &qh).context("the compositor doesn't support the layer-shell protocol")?;
     let shm = Shm::bind(&globals, &qh)?;
     let viewporter = globals.bind::<WpViewporter, _, _>(&qh, 1..=1, ()).ok();
 
@@ -178,7 +180,10 @@ impl Overlay {
                 if name.is_some() && self.font.is_none() {
                     let font = label::load_font(&self.style.font);
                     if font.is_none() {
-                        crate::log!("trail: no font found for gesture names (trail.font = \"{}\")", self.style.font);
+                        crate::log!(
+                            "trail: no font found for gesture names (trail.font = \"{}\")",
+                            self.style.font
+                        );
                     }
                     self.font = Some(font);
                 }
@@ -189,7 +194,10 @@ impl Overlay {
                         TrailEnd::NoMatch => style.unmatched,
                         TrailEnd::Cancelled => style.color,
                     };
-                    a.phase = Phase::Fading { start: Instant::now(), color };
+                    a.phase = Phase::Fading {
+                        start: Instant::now(),
+                        color,
+                    };
                     a.label = name;
                     self.draw();
                 }
@@ -234,8 +242,13 @@ impl Overlay {
         layer.set_keyboard_interactivity(KeyboardInteractivity::None);
         // An empty input region: clicks go straight through the overlay.
         let input_region = Region::new(&self.compositor)?;
-        layer.wl_surface().set_input_region(Some(input_region.wl_region()));
-        let viewport = self.viewporter.as_ref().map(|v| v.get_viewport(layer.wl_surface(), &self.qh, ()));
+        layer
+            .wl_surface()
+            .set_input_region(Some(input_region.wl_region()));
+        let viewport = self
+            .viewporter
+            .as_ref()
+            .map(|v| v.get_viewport(layer.wl_surface(), &self.qh, ()));
         layer.commit();
 
         self.active = Some(Active {
@@ -264,14 +277,16 @@ impl Overlay {
             return;
         }
         self.ticking = true;
-        let res = self.handle.insert_source(Timer::from_duration(TICK), |_, _, state: &mut Overlay| {
-            if state.active.is_none() {
-                state.ticking = false;
-                return TimeoutAction::Drop;
-            }
-            state.draw();
-            TimeoutAction::ToDuration(TICK)
-        });
+        let res = self
+            .handle
+            .insert_source(Timer::from_duration(TICK), |_, _, state: &mut Overlay| {
+                if state.active.is_none() {
+                    state.ticking = false;
+                    return TimeoutAction::Drop;
+                }
+                state.draw();
+                TimeoutAction::ToDuration(TICK)
+            });
         if res.is_err() {
             self.ticking = false;
         }
@@ -305,7 +320,12 @@ impl Overlay {
             px_per_unit: a.units.px_per_unit() * style_scale,
             buffer_scale,
         };
-        a.canvas = Some(Canvas { pool, buffer, size: (bw, bh), map });
+        a.canvas = Some(Canvas {
+            pool,
+            buffer,
+            size: (bw, bh),
+            map,
+        });
         self.draw();
         Ok(())
     }
@@ -326,7 +346,9 @@ impl Overlay {
                 if a.drawn >= a.points.len() || a.points.len() < 2 {
                     return;
                 }
-                let Some(bytes) = c.buffer.canvas(&mut c.pool) else { return }; // still in use
+                let Some(bytes) = c.buffer.canvas(&mut c.pool) else {
+                    return;
+                }; // still in use
                 let from = a.drawn.saturating_sub(1);
                 let pts: Vec<(f32, f32)> = a.points[from..].iter().map(|p| c.map.to_buffer(*p)).collect();
                 stroke(bytes, (bw, bh), &pts, base_color, 1.0, line_width);
@@ -341,7 +363,9 @@ impl Overlay {
                     self.active = None; // destroys the surface
                     return;
                 }
-                let Some(bytes) = c.buffer.canvas(&mut c.pool) else { return };
+                let Some(bytes) = c.buffer.canvas(&mut c.pool) else {
+                    return;
+                };
                 let pts: Vec<(f32, f32)> = a.points.iter().map(|p| c.map.to_buffer(*p)).collect();
                 if a.label_img.is_none()
                     && let (Some(name), Some(font), Some(&end)) = (&a.label, font, pts.last())
@@ -353,8 +377,14 @@ impl Overlay {
                         a.label_img = Some((img, pos));
                     }
                 }
-                let label_rect = a.label_img.as_ref().map(|(img, (x, y))| (*x, *y, img.width() as i32, img.height() as i32));
-                let rect = union_rect(union_rect(a.drawn_rect, damage_rect(&pts, line_width, (bw, bh))), label_rect);
+                let label_rect = a
+                    .label_img
+                    .as_ref()
+                    .map(|(img, (x, y))| (*x, *y, img.width() as i32, img.height() as i32));
+                let rect = union_rect(
+                    union_rect(a.drawn_rect, damage_rect(&pts, line_width, (bw, bh))),
+                    label_rect,
+                );
                 if let Some(r) = rect {
                     clear(bytes, bw, r);
                 }
@@ -384,8 +414,13 @@ fn blit(bytes: &mut [u8], (w, h): (i32, i32), img: &Pixmap, (x, y): (i32, i32), 
     if alpha <= 0.0 {
         return;
     }
-    let Some(mut pixmap) = PixmapMut::from_bytes(bytes, w as u32, h as u32) else { return };
-    let paint = PixmapPaint { opacity: alpha.clamp(0.0, 1.0) as f32, ..Default::default() };
+    let Some(mut pixmap) = PixmapMut::from_bytes(bytes, w as u32, h as u32) else {
+        return;
+    };
+    let paint = PixmapPaint {
+        opacity: alpha.clamp(0.0, 1.0) as f32,
+        ..Default::default()
+    };
     pixmap.draw_pixmap(x, y, img.as_ref(), &paint, Transform::identity(), None);
 }
 
@@ -407,7 +442,9 @@ fn stroke(bytes: &mut [u8], (w, h): (i32, i32), pts: &[(f32, f32)], color: Rgba,
     if pts.len() < 2 || alpha <= 0.0 {
         return;
     }
-    let Some(mut pixmap) = PixmapMut::from_bytes(bytes, w as u32, h as u32) else { return };
+    let Some(mut pixmap) = PixmapMut::from_bytes(bytes, w as u32, h as u32) else {
+        return;
+    };
     let mut pb = PathBuilder::new();
     pb.move_to(pts[0].0, pts[0].1);
     for p in &pts[1..] {
@@ -418,12 +455,24 @@ fn stroke(bytes: &mut [u8], (w, h): (i32, i32), pts: &[(f32, f32)], color: Rgba,
     let a = (color.3 as f64 * alpha.clamp(0.0, 1.0)).round() as u8;
     paint.set_color(Color::from_rgba8(color.2, color.1, color.0, a));
     paint.anti_alias = true;
-    let stroke = Stroke { width, line_cap: LineCap::Round, line_join: LineJoin::Round, ..Default::default() };
+    let stroke = Stroke {
+        width,
+        line_cap: LineCap::Round,
+        line_join: LineJoin::Round,
+        ..Default::default()
+    };
     pixmap.stroke_path(&path, &paint, &stroke, Transform::identity(), None);
 }
 
 impl CompositorHandler for Overlay {
-    fn scale_factor_changed(&mut self, _: &Connection, _: &QueueHandle<Self>, _: &wl_surface::WlSurface, _: i32) {}
+    fn scale_factor_changed(
+        &mut self,
+        _: &Connection,
+        _: &QueueHandle<Self>,
+        _: &wl_surface::WlSurface,
+        _: i32,
+    ) {
+    }
     fn transform_changed(
         &mut self,
         _: &Connection,
@@ -433,8 +482,22 @@ impl CompositorHandler for Overlay {
     ) {
     }
     fn frame(&mut self, _: &Connection, _: &QueueHandle<Self>, _: &wl_surface::WlSurface, _: u32) {}
-    fn surface_enter(&mut self, _: &Connection, _: &QueueHandle<Self>, _: &wl_surface::WlSurface, _: &wl_output::WlOutput) {}
-    fn surface_leave(&mut self, _: &Connection, _: &QueueHandle<Self>, _: &wl_surface::WlSurface, _: &wl_output::WlOutput) {}
+    fn surface_enter(
+        &mut self,
+        _: &Connection,
+        _: &QueueHandle<Self>,
+        _: &wl_surface::WlSurface,
+        _: &wl_output::WlOutput,
+    ) {
+    }
+    fn surface_leave(
+        &mut self,
+        _: &Connection,
+        _: &QueueHandle<Self>,
+        _: &wl_surface::WlSurface,
+        _: &wl_output::WlOutput,
+    ) {
+    }
 }
 
 impl OutputHandler for Overlay {

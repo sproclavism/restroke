@@ -95,7 +95,10 @@ impl Scopes {
             bail!("groups and apps need a name");
         }
         if self.by_name.contains_key(&key) {
-            bail!("there is more than one group/app called \"{}\" (names must be unique)", scope.name);
+            bail!(
+                "there is more than one group/app called \"{}\" (names must be unique)",
+                scope.name
+            );
         }
         let id = self.list.len();
         self.list.push(scope);
@@ -165,7 +168,10 @@ impl Scopes {
     /// sets something wins.
     pub fn policy(&self, chain: &[ScopeId]) -> Policy {
         Policy {
-            enabled: chain.iter().find_map(|&id| self.list[id].gestures).unwrap_or(true),
+            enabled: chain
+                .iter()
+                .find_map(|&id| self.list[id].gestures)
+                .unwrap_or(true),
             button: chain.iter().find_map(|&id| self.list[id].gesture_button),
         }
     }
@@ -183,20 +189,42 @@ mod tests {
     use super::*;
 
     fn app(name: &str, matches: Vec<WindowMatch>) -> Scope {
-        Scope { name: name.into(), parent: None, kind: ScopeKind::App(matches), gestures: None, gesture_button: None }
+        Scope {
+            name: name.into(),
+            parent: None,
+            kind: ScopeKind::App(matches),
+            gestures: None,
+            gesture_button: None,
+        }
     }
     fn group(name: &str) -> Scope {
-        Scope { name: name.into(), parent: None, kind: ScopeKind::Group, gestures: None, gesture_button: None }
+        Scope {
+            name: name.into(),
+            parent: None,
+            kind: ScopeKind::Group,
+            gestures: None,
+            gesture_button: None,
+        }
     }
     fn win(class: &str, title: &str) -> Window {
-        Window { class: class.into(), title: title.into() }
+        Window {
+            class: class.into(),
+            title: title.into(),
+        }
     }
 
     fn setup() -> Scopes {
         let mut s = Scopes::default();
         let browsers = s.add(group("Browsers")).unwrap();
-        let zen = s.add(app("Zen", vec![WindowMatch::new(Some("zen"), None).unwrap()])).unwrap();
-        let yt = s.add(app("YouTube", vec![WindowMatch::new(Some("zen|firefox"), Some("youtube")).unwrap()])).unwrap();
+        let zen = s
+            .add(app("Zen", vec![WindowMatch::new(Some("zen"), None).unwrap()]))
+            .unwrap();
+        let yt = s
+            .add(app(
+                "YouTube",
+                vec![WindowMatch::new(Some("zen|firefox"), Some("youtube")).unwrap()],
+            ))
+            .unwrap();
         s.set_parent(zen, browsers).unwrap();
         s.set_parent(yt, browsers).unwrap();
         let mut blender = app("Blender", vec![WindowMatch::new(Some("blender"), None).unwrap()]);
@@ -216,16 +244,34 @@ mod tests {
     #[test]
     fn title_and_class_beat_class_only() {
         let s = setup();
-        assert_eq!(s.describe(&s.chain(&win("zen", "Some Video - YouTube"))), "YouTube › Browsers › global");
-        assert_eq!(s.describe(&s.chain(&win("firefox", "YouTube"))), "YouTube › Browsers › global");
+        assert_eq!(
+            s.describe(&s.chain(&win("zen", "Some Video - YouTube"))),
+            "YouTube › Browsers › global"
+        );
+        assert_eq!(
+            s.describe(&s.chain(&win("firefox", "YouTube"))),
+            "YouTube › Browsers › global"
+        );
         assert!(s.chain(&win("firefox", "News")).is_empty());
     }
 
     #[test]
     fn policy_comes_from_the_most_specific_scope() {
         let s = setup();
-        assert_eq!(s.policy(&s.chain(&win("blender", ""))), Policy { enabled: false, button: None });
-        assert_eq!(s.policy(&s.chain(&win("zen", ""))), Policy { enabled: true, button: None });
+        assert_eq!(
+            s.policy(&s.chain(&win("blender", ""))),
+            Policy {
+                enabled: false,
+                button: None
+            }
+        );
+        assert_eq!(
+            s.policy(&s.chain(&win("zen", ""))),
+            Policy {
+                enabled: true,
+                button: None
+            }
+        );
     }
 
     #[test]

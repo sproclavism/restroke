@@ -47,8 +47,14 @@ pub async fn run(config_path: &Path, exit_after: Option<Duration>) -> Result<()>
     let (tp_tx, tp_rx) = watch::channel(config.touchpad_tracker.clone());
     let touchpad = config.touchpad.enabled.then_some(tp_rx);
     let trail = Trail::spawn(config.trail.clone());
-    let manager =
-        DeviceManager::new(config.devices.clone(), cfg_rx, touchpad, dev_tx, shutdown_rx, trail.clone());
+    let manager = DeviceManager::new(
+        config.devices.clone(),
+        cfg_rx,
+        touchpad,
+        dev_tx,
+        shutdown_rx,
+        trail.clone(),
+    );
     let manager = tokio::spawn(manager.run());
     tokio::spawn(ipc::serve(listener, ipc_tx));
     let mut window_rx = window::spawn();
@@ -171,14 +177,28 @@ impl Daemon {
                 .gestures
                 .iter()
                 .filter_map(|g| {
-                    let score = g.strokes.iter().map(|s| Stroke::score(&stroke, s)).fold(0.0, f64::max);
-                    let place = g.scope.map(|s| format!(" (in {})", self.config.scopes.name(s))).unwrap_or_default();
+                    let score = g
+                        .strokes
+                        .iter()
+                        .map(|s| Stroke::score(&stroke, s))
+                        .fold(0.0, f64::max);
+                    let place = g
+                        .scope
+                        .map(|s| format!(" (in {})", self.config.scopes.name(s)))
+                        .unwrap_or_default();
                     (score > 0.0).then(|| (format!("{}{place}", g.name), score))
                 })
                 .collect();
             similar.sort_by(|a, b| b.1.total_cmp(&a.1));
             similar.truncate(3);
-            if reply.send(Response { points: Some(points), similar, ..Default::default() }).is_err() {
+            if reply
+                .send(Response {
+                    points: Some(points),
+                    similar,
+                    ..Default::default()
+                })
+                .is_err()
+            {
                 log!("recorder went away; stroke discarded");
                 self.trail.end(TrailEnd::Cancelled);
             } else {
@@ -198,7 +218,12 @@ impl Daemon {
                 .take(3)
                 .map(|r| format!("{} {:.2}", r.gesture.name, r.score))
                 .collect();
-            vlog!("stroke in {} [{}]: {}", window.class, self.config.scopes.describe(&chain), top.join(", "));
+            vlog!(
+                "stroke in {} [{}]: {}",
+                window.class,
+                self.config.scopes.describe(&chain),
+                top.join(", ")
+            );
         }
         self.watchers.retain(|(tx, _)| !tx.is_closed());
         let dry_run = self.watchers.iter().any(|(_, dry)| *dry);
@@ -209,7 +234,10 @@ impl Daemon {
             .take(5)
             .map(|r| Candidate {
                 name: r.gesture.name.clone(),
-                place: r.gesture.scope.map_or("global".into(), |s| self.config.scopes.name(s).to_string()),
+                place: r
+                    .gesture
+                    .scope
+                    .map_or("global".into(), |s| self.config.scopes.name(s).to_string()),
                 score: r.score,
                 action: r.action.describe(),
             })
@@ -219,7 +247,11 @@ impl Daemon {
                 self.trail.end(TrailEnd::Matched(best.gesture.name.clone()));
                 report.matched = Some(best.gesture.name.clone());
                 if dry_run {
-                    log!("{} ({:.2}) - not run, `restroke test` is active", best.gesture.name, best.score);
+                    log!(
+                        "{} ({:.2}) - not run, `restroke test` is active",
+                        best.gesture.name,
+                        best.score
+                    );
                 } else {
                     log!("{} ({:.2})", best.gesture.name, best.score);
                     report.ran = true;
@@ -255,14 +287,22 @@ impl Daemon {
     /// Sends a stroke report to every `restroke test`.
     fn publish(&mut self, report: StrokeReport) {
         self.watchers.retain(|(tx, _)| {
-            tx.send(Response { report: Some(report.clone()), ..Default::default() }).is_ok()
+            tx.send(Response {
+                report: Some(report.clone()),
+                ..Default::default()
+            })
+            .is_ok()
         });
     }
 
     fn on_request(&mut self, req: Request, reply: Reply) {
         let reply = match (req, reply) {
             (Request::Watch { dry_run }, Reply::Stream(tx)) => {
-                let what = if dry_run { "actions are not run while it's active" } else { "actions run as usual" };
+                let what = if dry_run {
+                    "actions are not run while it's active"
+                } else {
+                    "actions run as usual"
+                };
                 let _ = tx.send(Response::message(format!("watching strokes; {what}")));
                 self.watchers.push((tx, dry_run));
                 return;
@@ -275,7 +315,10 @@ impl Daemon {
             Request::Watch { .. } => Response::error("watching needs a streaming connection"),
             Request::Window => {
                 let w = self.window.borrow().clone();
-                Response { window: Some((w.class, w.title)), ..Default::default() }
+                Response {
+                    window: Some((w.class, w.title)),
+                    ..Default::default()
+                }
             }
             Request::Record => {
                 if let Some(old) = self.recorder.replace(reply) {
@@ -301,7 +344,11 @@ impl Daemon {
                     window.class,
                     window.title,
                     self.config.scopes.describe(&chain),
-                    if policy.enabled { "" } else { " (gestures off here)" },
+                    if policy.enabled {
+                        ""
+                    } else {
+                        " (gestures off here)"
+                    },
                 );
                 if self.devices.is_empty() {
                     msg.push_str("grabbed mice: none\n");
@@ -320,8 +367,7 @@ impl Daemon {
     fn reload(&mut self) -> Result<usize> {
         match Config::load_or_init(&self.config_path) {
             Ok(new) => {
-                if new.devices != self.config.devices
-                    || new.touchpad.enabled != self.config.touchpad.enabled
+                if new.devices != self.config.devices || new.touchpad.enabled != self.config.touchpad.enabled
                 {
                     log!("note: [devices] and touchpad on/off changes take effect after restarting restroke");
                 }
