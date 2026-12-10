@@ -4,12 +4,16 @@ config, a test daemon, a fake mouse and restroke-gui. Needs Hyprland, grim,
 wf-recorder and ffmpeg; don't touch the mouse while it runs.
 
     cargo build --features gui
-    uv run --python /usr/bin/python3 --with evdev python tests/live/screenshots.py
+    uv run --python /usr/bin/python3 --with evdev python tests/live/screenshots.py [NAME...]
+
+With NAMEs (gui-gestures, gui-group, gui-test, gui-settings, trail) only those
+are made.
 """
 import json
 import math
 import os
 import subprocess
+import sys
 import time
 
 import evdev
@@ -172,14 +176,27 @@ def draw(ui, shape, size=260, step=0.014):
     ui.write(e.EV_KEY, e.BTN_RIGHT, 0); ui.syn()
 
 
-def gui_window():
+def gui_window(pid):
     for c in json.loads(hypr("clients", "-j")):
-        if c["class"] == CLASS:
+        if c["class"] == CLASS and c["pid"] == pid:
             return c
 
 
-def shot(name, region=None):
-    c = gui_window()
+def gui_app(pid, timeout=10.0):
+    """Our restroke-gui on the accessibility bus (another one may be open)."""
+    end = time.time() + timeout
+    while time.time() < end:
+        d = Atspi.get_desktop(0)
+        for i in range(d.get_child_count()):
+            a = d.get_child_at_index(i)
+            if a is not None and a.get_name() == "restroke-gui" and a.get_process_id() == pid:
+                return a
+        time.sleep(0.2)
+    raise RuntimeError("restroke-gui did not appear on the accessibility bus")
+
+
+def shot(pid, name, region=None):
+    c = gui_window(pid)
     if region is None:
         (x, y), (w, h) = c["at"], c["size"]
         region = (x, y, w, h)
@@ -189,6 +206,7 @@ def shot(name, region=None):
 
 
 def main():
+    want = set(sys.argv[1:]) or {"gui-gestures", "gui-group", "gui-test", "gui-settings", "trail"}
     OUT.mkdir(parents=True, exist_ok=True)
     s = Session("restroke-shots-", CONFIG)
     ui = evdev.UInput({e.EV_KEY: [e.BTN_LEFT, e.BTN_RIGHT], e.EV_REL: [e.REL_X, e.REL_Y]}, name=FAKE, vendor=1, product=2)
@@ -197,9 +215,9 @@ def main():
         s.start_daemon()
         assert wait_for(lambda: s.grabbed(FAKE)), s.daemon_log.read_text()
         gui = subprocess.Popen([str(GUI), "--config", str(s.cfg)], env=dict(os.environ))
-        app = atspi.app()
-        assert wait_for(lambda: gui_window() is not None)
-        sel = f'class:^({CLASS.replace(".", "[.]")})$'
+        app = gui_app(gui.pid)
+        assert wait_for(lambda: gui_window(gui.pid) is not None)
+        sel = f"pid:{gui.pid}"
         hypr("dispatch", f'hl.dsp.window.float({{action = "enable", window = "{sel}"}})')
         hypr("dispatch", f'hl.dsp.window.resize({{x = 1280, y = 820, window = "{sel}"}})')
         hypr("dispatch", f'hl.dsp.window.center({{window = "{sel}"}})')
@@ -211,28 +229,39 @@ def main():
             return ls
 
         tree = lists()[0]
-        atspi.select_row(tree, "Okular")
-        atspi.select_row(lists()[1], "Back")
-        time.sleep(0.5)
-        shot("gui-gestures")
+        if "gui-gestures" in want:
+            atspi.select_row(tree, "Okular")
+            atspi.select_row(lists()[1], "Back")
+            time.sleep(0.5)
+            shot(gui.pid, "gui-gestures")
 
-        atspi.select_row(lists()[0], "Browsers")
-        atspi.select_row(lists()[1], "Reload")
-        time.sleep(0.5)
-        shot("gui-group")
+        if "gui-group" in want:
+            atspi.select_row(lists()[0], "Browsers")
+            atspi.select_row(lists()[1], "Reload")
+            time.sleep(0.5)
+            shot(gui.pid, "gui-group")
+
+        tabs = atspi.find(app, "page tab list")
+        if "gui-settings" in want:
+            Atspi.Selection.select_child(tabs, 2)
+            time.sleep(0.8)
+            shot(gui.pid, "gui-settings")
 
         # Test tab: draw a gesture over the window.
-        tabs = atspi.find(app, "page tab list")
-        Atspi.Selection.select_child(tabs, 1)
-        time.sleep(0.8)
-        c = gui_window()
-        hypr("dispatch", f"hl.dsp.cursor.move({{x={c['at'][0] + 900},y={c['at'][1] + 420}}})")
-        time.sleep(0.3)
-        draw(ui, SHAPES["Terminal"], size=220)
-        time.sleep(1.5)
-        draw(ui, SHAPES["Reload"], size=220)
-        time.sleep(1.5)
-        shot("gui-test")
+        if "gui-test" in want:
+            Atspi.Selection.select_child(tabs, 1)
+            time.sleep(0.8)
+            c = gui_window(gui.pid)
+            hypr("dispatch", f"hl.dsp.cursor.move({{x={c['at'][0] + 900},y={c['at'][1] + 420}}})")
+            time.sleep(0.3)
+            draw(ui, SHAPES["Terminal"], size=220)
+            time.sleep(1.5)
+            draw(ui, SHAPES["Reload"], size=220)
+            time.sleep(1.5)
+            shot(gui.pid, "gui-test")
+
+        if "trail" not in want:
+            return
 
         # Trail clip: drawn over a blank window.
         os.environ["LISTENER_TEXT"] = ""

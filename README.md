@@ -223,6 +223,11 @@ strokes = [[0, 0.5, 1, 0.5]]   # one or more strokes: flat x, y, x, y, ... (y do
 Strokes are normalised for position and size, so you can also write simple
 shapes by hand: `[0, 0, 0, 1, 1, 1]` is an "L".
 
+The settings window's Settings tab edits the `[settings]`, `[trail]` and
+`[touchpad]` sections:
+
+![The Settings tab: gesture button, thresholds, trail and touchpad](docs/images/gui-settings.png)
+
 Actions (exactly one per gesture):
 
 ```toml
