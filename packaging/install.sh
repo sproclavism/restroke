@@ -7,6 +7,7 @@ cd "$(dirname "$0")"
 install -Dm755 bin/restroke "$PREFIX/bin/restroke"
 install -Dm755 bin/restroke-gui "$PREFIX/bin/restroke-gui"
 install -Dm644 share/restroke-gui.desktop "$PREFIX/share/applications/restroke-gui.desktop"
+install -Dm644 share/restroke-gui.svg "$PREFIX/share/icons/hicolor/scalable/apps/restroke-gui.svg"
 
 echo "Installed restroke and restroke-gui to $PREFIX/bin."
 case ":$PATH:" in

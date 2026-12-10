@@ -26,7 +26,7 @@ from common import ROOT, Listener, Session, hypr, wait_for
 OUT = ROOT / "docs" / "images"
 GUI = ROOT / "target" / "debug" / "restroke-gui"
 FAKE = "fake-test-mouse"
-CLASS = "io.github.restroke.Settings"
+CLASS = "restroke-gui"
 
 
 def flat(points):

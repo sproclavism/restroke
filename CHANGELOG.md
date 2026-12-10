@@ -8,6 +8,17 @@ it's declared stable).
 
 ## [Unreleased]
 
+### Added
+
+- An app icon (`restroke-gui`), used by the desktop entry and
+  the settings window.
+
+### Changed
+
+- The settings window's app id / window class is now `restroke-gui` (was
+  `io.github.restroke.Settings`), matching its desktop entry and icon. Update
+  any compositor window rules that use the old id.
+
 ## [0.1.0]
 
 First public release (alpha).

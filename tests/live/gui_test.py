@@ -77,7 +77,7 @@ def main():
 
     def screenshot(name):
         for c in json.loads(hypr("clients", "-j")):
-            if c["class"] == "io.github.restroke.Settings":
+            if c["class"] == "restroke-gui":
                 x, y = c["at"]; w, h = c["size"]
                 subprocess.run(["grim", "-g", f"{x},{y} {w}x{h}", str(s.tmp / f"{name}.png")])
 

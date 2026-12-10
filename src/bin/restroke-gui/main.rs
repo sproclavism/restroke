@@ -38,6 +38,8 @@ fn config_path() -> PathBuf {
 }
 
 fn build(app: &gtk::Application) {
+    // The icon installed with the desktop entry (contrib/restroke-gui.svg).
+    gtk::Window::set_default_icon_name("restroke-gui");
     let path = config_path();
     if !path.exists() {
         let _ = restroke::config::write_default(&path);
@@ -162,8 +164,10 @@ fn build(app: &gtk::Application) {
 }
 
 fn main() -> glib::ExitCode {
+    // No application id: GTK then uses the program name as the Wayland app id / X11 class, so it
+    // matches restroke-gui.desktop and the restroke-gui icon. (An application id needs a dot.)
+    glib::set_prgname(Some("restroke-gui"));
     let app = gtk::Application::builder()
-        .application_id("io.github.restroke.Settings")
         .flags(gio::ApplicationFlags::NON_UNIQUE | gio::ApplicationFlags::HANDLES_COMMAND_LINE)
         .build();
     app.connect_command_line(|app, _| {

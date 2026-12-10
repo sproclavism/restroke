@@ -142,6 +142,7 @@ theme.
 ```sh
 cargo install --path . --features gui      # installs restroke and restroke-gui
 cp contrib/restroke-gui.desktop ~/.local/share/applications/   # optional: app launcher entry
+install -Dm644 contrib/restroke-gui.svg -t ~/.local/share/icons/hicolor/scalable/apps/   # and its icon
 restroke-gui
 ```
 
@@ -444,6 +445,7 @@ window targeting needs.
 pkill restroke
 rm ~/.cargo/bin/restroke ~/.cargo/bin/restroke-gui     # or ~/.local/bin/... for a release install
 rm ~/.local/share/applications/restroke-gui.desktop    # if you installed it
+rm ~/.local/share/icons/hicolor/scalable/apps/restroke-gui.svg
 sudo rm /etc/udev/rules.d/70-restroke.rules /etc/udev/rules.d/71-restroke-touchpad.rules
 sudo udevadm control --reload && sudo udevadm trigger
 ```

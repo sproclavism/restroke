@@ -15,7 +15,7 @@ rm -rf "$dir" "dist/$name.tar.gz" "dist/$name.tar.gz.sha256"
 mkdir -p "$dir/bin" "$dir/udev" "$dir/share"
 cp target/release/restroke target/release/restroke-gui "$dir/bin/"
 cp contrib/70-restroke.rules contrib/71-restroke-touchpad.rules "$dir/udev/"
-cp contrib/restroke-gui.desktop "$dir/share/"
+cp contrib/restroke-gui.desktop contrib/restroke-gui.svg "$dir/share/"
 cp README.md CHANGELOG.md packaging/install.sh "$dir/"
 for f in LICENSE*; do [ -e "$f" ] && cp "$f" "$dir/"; done
 mkdir -p "$dir/easystroke-export"
