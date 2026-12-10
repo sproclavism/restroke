@@ -102,6 +102,12 @@ enum Command {
         #[arg(long)]
         run_actions: bool,
     },
+    /// Check the setup (permissions, devices, compositor, daemon) and explain
+    /// how to fix problems.
+    Doctor {
+        #[command(flatten)]
+        config: ConfigArg,
+    },
     /// Make the running daemon reload its config.
     Reload,
     /// Show the running daemon's state.
@@ -117,7 +123,17 @@ async fn main() {
 }
 
 async fn real_main() -> Result<()> {
-    match Cli::parse().command {
+    let cli = Cli::parse();
+    if !matches!(cli.command, Command::Run { .. }) {
+        // Exit quietly when output goes to a closed pipe (`restroke list |
+        // head`) instead of panicking. Not for the daemon: a client hanging
+        // up must never kill it.
+        // SAFETY: setting a signal disposition before any threads use it.
+        unsafe {
+            libc::signal(libc::SIGPIPE, libc::SIG_DFL);
+        }
+    }
+    match cli.command {
         Command::Run {
             config,
             exit_after,
@@ -144,6 +160,13 @@ async fn real_main() -> Result<()> {
             import(&export, dry_run, &config.path(), reload).await
         }
         Command::Test { run_actions } => test(run_actions).await,
+        Command::Doctor { config } => {
+            if restroke::doctor::run(&config.path()).await {
+                Ok(())
+            } else {
+                std::process::exit(1);
+            }
+        }
         Command::Reload => {
             let r = ipc::call(&Request::Reload, Duration::from_secs(5)).await?;
             println!("{}", r.message.unwrap_or_default());

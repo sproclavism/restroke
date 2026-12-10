@@ -51,7 +51,12 @@ pub async fn run(
         // grab: until then the mouse keeps working directly, whereas events
         // sent to a mirror nobody listens to yet would be lost.
         tokio::time::sleep(MIRROR_SETTLE).await;
-        dev.grab().context("grabbing device")?;
+        dev.grab().map_err(|e| {
+            let hint = crate::doctor::explain_io(&e)
+                .map(|h| format!(" ({h})"))
+                .unwrap_or_default();
+            anyhow::anyhow!("grabbing device: {e}{hint}")
+        })?;
         let _ = events.send(DeviceEvent::Added {
             path: path.clone(),
             name: name.clone(),

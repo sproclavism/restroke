@@ -8,6 +8,7 @@ pub mod config;
 pub mod config_edit;
 pub mod daemon;
 pub mod devices;
+pub mod doctor;
 pub mod hyprland;
 pub mod import;
 pub mod ipc;

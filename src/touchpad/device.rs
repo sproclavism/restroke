@@ -89,7 +89,12 @@ pub async fn run(
     let result = async {
         let (mut mirror, initial, geo) = build_mirror(&dev).context("creating virtual touchpad (uinput)")?;
         tokio::time::sleep(MIRROR_SETTLE).await;
-        dev.grab().context("grabbing touchpad")?;
+        dev.grab().map_err(|e| {
+            let hint = crate::doctor::explain_io(&e)
+                .map(|h| format!(" ({h})"))
+                .unwrap_or_default();
+            anyhow::anyhow!("grabbing touchpad: {e}{hint}")
+        })?;
         let _ = events.send(DeviceEvent::Added {
             path: path.clone(),
             name: name.clone(),

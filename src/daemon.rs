@@ -36,7 +36,7 @@ pub async fn run(config_path: &Path, exit_after: Option<Duration>) -> Result<()>
     let listener = ipc::bind().await?;
     let injector = Injector::new().context(
         "cannot create a virtual input device: no write access to /dev/uinput \
-         (see the README for the udev rule)",
+         (run `restroke doctor` for how to fix this)",
     )?;
 
     let (cfg_tx, cfg_rx) = watch::channel(config.tracker.clone());
@@ -106,7 +106,7 @@ pub async fn run(config_path: &Path, exit_after: Option<Duration>) -> Result<()>
             _ = &mut no_devices_check, if !checked_devices => {
                 checked_devices = true;
                 if d.devices.is_empty() {
-                    log!("warning: no mouse grabbed yet; run `restroke devices` to see why");
+                    log!("warning: no mouse grabbed yet; run `restroke doctor` to see why");
                 }
             }
         }

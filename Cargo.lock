@@ -914,6 +914,7 @@ dependencies = [
  "futures-util",
  "gtk4",
  "inotify",
+ "libc",
  "regex",
  "serde",
  "serde_json",
