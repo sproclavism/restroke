@@ -1,7 +1,8 @@
 name: Release
 
 # Push a tag like v0.1.0 (matching the version in Cargo.toml) to build the
-# binaries and publish a GitHub release with notes from CHANGELOG.md.
+# binaries, publish a GitHub release with notes from CHANGELOG.md, and update
+# the AUR package (aur.yml).
 on:
   push:
     tags: ["v*"]
@@ -37,3 +38,11 @@ jobs:
           files: |
             dist/*.tar.gz
             dist/*.tar.gz.sha256
+
+  aur:
+    needs: release
+    uses: ./.github/workflows/aur.yml
+    with:
+      version: ${{ github.ref_name }}
+    secrets:
+      AUR_SSH_PRIVATE_KEY: ${{ secrets.AUR_SSH_PRIVATE_KEY }}

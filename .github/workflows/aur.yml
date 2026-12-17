@@ -1,0 +1,125 @@
+name: AUR
+
+# Publishes the AUR package (packaging/aur/PKGBUILD) for a release. Called by
+# the release workflow after the GitHub release; can also be run by hand
+# (Actions → AUR → Run workflow), e.g. after fixing the PKGBUILD on main:
+# for a version that's already on the AUR, pkgrel is increased.
+#
+# Needs the repository secret AUR_SSH_PRIVATE_KEY (see packaging/aur/README.md).
+
+on:
+  workflow_call:
+    inputs:
+      version:
+        description: Version to publish, e.g. 0.1.1 or v0.1.1
+        type: string
+        required: true
+    secrets:
+      AUR_SSH_PRIVATE_KEY:
+        required: true
+  workflow_dispatch:
+    inputs:
+      version:
+        description: Version to publish, e.g. 0.1.1 (its tag must exist)
+        type: string
+        required: true
+
+permissions:
+  contents: read
+
+concurrency:
+  group: aur
+  cancel-in-progress: false
+
+env:
+  AUR_PACKAGE: restroke
+  # Checked against the fingerprints on https://aur.archlinux.org/.
+  AUR_KNOWN_HOSTS: |
+    aur.archlinux.org ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIEuBKrPzbawxA/k2g6NcyV5jmqwJ2s+zpgZGZ7tpLIcN
+    aur.archlinux.org ecdsa-sha2-nistp256 AAAAE2VjZHNhLXNoYTItbmlzdHAyNTYAAAAIbmlzdHAyNTYAAABBBLMiLrP8pVi5BFX2i3vepSUnpedeiewE5XptnUnau+ZoeUOPkpoCgZZuYfpaIQfhhJJI5qgnjJmr4hyJbe/zxow=
+    aur.archlinux.org ssh-rsa AAAAB3NzaC1yc2EAAAADAQABAAABgQDKF9vAFWdgm9Bi8uc+tYRBmXASBb5cB5iZsB7LOWWFeBrLp3r14w0/9S2vozjgqY5sJLDPONWoTTaVTbhe3vwO8CBKZTEt1AcWxuXNlRnk9FliR1/eNB9uz/7y1R0+c1Md+P98AJJSJWKN12nqIDIhjl2S1vOUvm7FNY43fU2knIhEbHybhwWeg+0wxpKwcAd/JeL5i92Uv03MYftOToUijd1pqyVFdJvQFhqD4v3M157jxS5FTOBrccAEjT+zYmFyD8WvKUa9vUclRddNllmBJdy4NyLB8SvVZULUPrP3QOlmzemeKracTlVOUG1wsDbxknF1BwSCU7CmU6UFP90kpWIyz66bP0bl67QAvlIc52Yix7pKJPbw85+zykvnfl2mdROsaT8p8R9nwCdFsBc9IiD0NhPEHcyHRwB8fokXTajk2QnGhL+zP5KnkmXnyQYOCUYo3EKMXIlVOVbPDgRYYT/XqvBuzq5S9rrU70KoI/S5lDnFfx/+lPLdtcnnEPk=
+
+jobs:
+  publish:
+    runs-on: ubuntu-24.04
+    # Arch for makepkg, and an OpenSSH that supports ssh-mldsa44-ed25519 keys.
+    container: archlinux:base-devel
+    env:
+      VERSION: ${{ inputs.version }}
+    steps:
+      - name: Tools
+        run: pacman -Syu --noconfirm --needed git openssh pacman-contrib rust
+
+      - uses: actions/checkout@v7
+
+      - name: Build user (makepkg refuses to run as root)
+        run: |
+          useradd --create-home builder
+          echo 'builder ALL=(ALL) NOPASSWD: ALL' > /etc/sudoers.d/builder
+          chown -R builder: .
+          install -d -o builder /build
+
+      - name: AUR SSH access
+        env:
+          AUR_SSH_PRIVATE_KEY: ${{ secrets.AUR_SSH_PRIVATE_KEY }}
+        run: |
+          if [ -z "$AUR_SSH_PRIVATE_KEY" ]; then
+            echo "The secret AUR_SSH_PRIVATE_KEY is not set" >&2
+            exit 1
+          fi
+          install -d -m700 /root/aur-ssh
+          printf '%s\n' "$AUR_SSH_PRIVATE_KEY" > /root/aur-ssh/key
+          chmod 600 /root/aur-ssh/key
+          printf '%s' "$AUR_KNOWN_HOSTS" > /root/aur-ssh/known_hosts
+          echo "GIT_SSH_COMMAND=ssh -i /root/aur-ssh/key -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o UserKnownHostsFile=/root/aur-ssh/known_hosts" >> "$GITHUB_ENV"
+
+      # Cloning a package that doesn't exist yet gives an empty repository;
+      # the first push creates the package.
+      - name: Clone the AUR repository
+        run: git clone "ssh://aur@aur.archlinux.org/$AUR_PACKAGE.git" /aur
+
+      - name: Prepare PKGBUILD and .SRCINFO
+        run: |
+          version="${VERSION#v}"
+          old_ver="" old_rel=""
+          if [ -f /aur/.SRCINFO ]; then
+            old_ver="$(sed -n 's/^\tpkgver = //p' /aur/.SRCINFO)"
+            old_rel="$(sed -n 's/^\tpkgrel = //p' /aur/.SRCINFO)"
+            echo "The AUR has $old_ver-$old_rel"
+          fi
+          prepare() { sudo -u builder -H packaging/aur/prepare.sh "$version" /build "$1"; }
+
+          if [ "$old_ver" = "$version" ]; then
+            # Same version: publish only if the packaging changed, as pkgrel + 1.
+            prepare "$old_rel"
+            if cmp -s /build/PKGBUILD /aur/PKGBUILD; then
+              echo "The AUR already has this PKGBUILD for $version; nothing to publish."
+              echo "PUBLISH=false" >> "$GITHUB_ENV"
+              exit 0
+            fi
+            prepare "$((old_rel + 1))"
+          else
+            if [ -n "$old_ver" ] && [ "$(vercmp "$version" "$old_ver")" -lt 0 ]; then
+              echo "Refusing to downgrade the AUR package from $old_ver to $version" >&2
+              exit 1
+            fi
+            prepare 1
+          fi
+          echo "PUBLISH=true" >> "$GITHUB_ENV"
+
+      - name: Test build (makepkg, including cargo test)
+        if: env.PUBLISH == 'true'
+        working-directory: /build
+        run: sudo -u builder -H makepkg --syncdeps --noconfirm
+
+      - name: Push to the AUR
+        if: env.PUBLISH == 'true'
+        run: |
+          cp /build/PKGBUILD /build/.SRCINFO /aur/
+          cd /aur
+          ver="$(sed -n 's/^\tpkgver = //p' .SRCINFO)-$(sed -n 's/^\tpkgrel = //p' .SRCINFO)"
+          git add PKGBUILD .SRCINFO
+          git -c user.name="Senne Malcorps" -c user.email="sennemalcorps@gmail.com" \
+            commit -m "Update to $ver"
+          git push origin HEAD:master
+          echo "Published $AUR_PACKAGE $ver: https://aur.archlinux.org/packages/$AUR_PACKAGE"
