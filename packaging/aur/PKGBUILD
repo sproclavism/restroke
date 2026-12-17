@@ -7,7 +7,7 @@ pkgver=0.1.1
 pkgrel=1
 pkgdesc='Easystroke-style mouse gestures for Wayland: hold a button, draw a shape, run an action'
 arch=('x86_64' 'aarch64')
-url='https://gh.baival.xx.kg/sproclavism/restroke'
+url='https://github.com/sproclavism/restroke'
 license=('GPL-3.0-or-later')
 depends=(
   'cairo'

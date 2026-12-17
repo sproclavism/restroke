@@ -44,5 +44,5 @@ First public release (alpha).
 - udev rules granting access to mice (and optionally touchpads) without the
   `input` group.
 
-[Unreleased]: https://gh.baival.xx.kg/sproclavism/restroke/compare/v0.1.0...HEAD
-[0.1.0]: https://gh.baival.xx.kg/sproclavism/restroke/releases/tag/v0.1.0
+[Unreleased]: https://github.com/sproclavism/restroke/compare/v0.1.0...HEAD
+[0.1.0]: https://github.com/sproclavism/restroke/releases/tag/v0.1.0
