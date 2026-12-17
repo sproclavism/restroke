@@ -1,6 +1,6 @@
 [package]
 name = "restroke"
-version = "0.1.0"
+version = "0.1.1"
 edition = "2024"
 # The GUI (feature `gui`) needs 1.92 because of the GTK bindings.
 rust-version = "1.88"
