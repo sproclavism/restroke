@@ -1,5 +1,6 @@
 //! `restroke-gui`: the settings window. See docs/gui-plan.md.
 
+mod autosave;
 mod client;
 mod gestures;
 mod model;
@@ -66,7 +67,11 @@ fn build(app: &gtk::Application) {
     let undo = gtk::Button::with_label("Undo");
     undo.set_sensitive(false);
     undo.set_tooltip_text(Some("Undo the last change of this session"));
-    let reload = gtk::Button::with_label("Reload daemon");
+    let reload = gtk::Button::with_label("Reload restroke");
+    reload.add_css_class("flat");
+    reload.set_tooltip_text(Some(
+        "Changes are saved and reloaded automatically; this reloads again, e.g. after editing the file elsewhere",
+    ));
     let top = gtk::Box::new(Orientation::Horizontal, 10);
     top.add_css_class("topbar");
     top.append(&status);
@@ -110,12 +115,12 @@ fn build(app: &gtk::Application) {
     *gestures.on_change.borrow_mut() = Some(Box::new(move || u.set_sensitive(!m.borrow().undo.is_empty())));
     let (m, g, u, st) = (model.clone(), gestures.clone(), undo.clone(), settings.clone());
     undo.connect_clicked(move |_| {
+        // Typing not saved yet is saved first, so it's what gets undone.
+        g.flush();
+        st.flush();
         let res = m.borrow_mut().undo();
         match res {
-            Ok(()) => {
-                g.say("Undone");
-                gestures::reload_daemon();
-            }
+            Ok(()) => g.saved("Undone"),
             Err(e) => g.error(&format!("Undo failed: {e:#}")),
         }
         u.set_sensitive(!m.borrow().undo.is_empty());
@@ -127,7 +132,8 @@ fn build(app: &gtk::Application) {
         let g = g.clone();
         glib::spawn_future_local(async move {
             match gio::spawn_blocking(client::reload).await {
-                Ok(Ok(msg)) => g.say(&msg),
+                Ok(Ok(Some(msg))) => g.say(&format!("restroke {msg}")),
+                Ok(Ok(None)) => g.error("restroke isn't running"),
                 Ok(Err(e)) => g.error(&format!("{e:#}")),
                 Err(_) => {}
             }
@@ -139,9 +145,14 @@ fn build(app: &gtk::Application) {
         let (m, g, status, st) = (model.clone(), gestures.clone(), status.clone(), settings.clone());
         move || {
             if m.borrow_mut().reload_if_changed() {
-                g.say("The config file was changed outside the GUI; reloaded it");
                 g.refresh();
                 st.rebuild();
+                if m.borrow().config.is_some() {
+                    // The daemon doesn't watch the file; pass the edit on.
+                    g.saved("The config file was changed outside the GUI; reloaded it");
+                } else {
+                    g.error("The config file was changed outside the GUI and now has an error");
+                }
             }
             let status = status.clone();
             glib::spawn_future_local(async move {

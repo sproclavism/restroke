@@ -11,6 +11,7 @@ use restroke::config::Config;
 use restroke::trail::Rgba;
 use toml_edit::Value;
 
+use crate::autosave::{self, Pending};
 use crate::gestures::{GesturesTab, reload_daemon};
 use crate::model::Model;
 
@@ -22,6 +23,8 @@ pub struct SettingsTab {
     gestures: Rc<GesturesTab>,
     content: gtk::Box,
     feedback: gtk::Label,
+    /// Unsaved typing and spin button clicks.
+    pending: Pending,
 }
 
 fn label(text: &str) -> gtk::Label {
@@ -64,14 +67,6 @@ fn hex(rgba: &gdk::RGBA) -> String {
         format!("#{r:02x}{g:02x}{b:02x}")
     } else {
         format!("#{r:02x}{g:02x}{b:02x}{a:02x}")
-    }
-}
-
-fn rgba_hex(c: Rgba) -> String {
-    if c.3 == 255 {
-        format!("#{:02x}{:02x}{:02x}", c.0, c.1, c.2)
-    } else {
-        format!("#{:02x}{:02x}{:02x}{:02x}", c.0, c.1, c.2, c.3)
     }
 }
 
@@ -135,6 +130,7 @@ impl SettingsTab {
             gestures,
             content,
             feedback: label(""),
+            pending: Pending::default(),
         });
         tab.rebuild();
         tab
@@ -142,6 +138,7 @@ impl SettingsTab {
 
     /// Rebuilds the form from the current config.
     pub fn rebuild(self: &Rc<Self>) {
+        self.pending.reset();
         while let Some(c) = self.content.first_child() {
             self.content.remove(&c);
         }
@@ -289,22 +286,43 @@ impl SettingsTab {
         s.frame.append(&devices);
         self.content.append(&s.frame);
 
-        // Apply / import.
+        // Import.
         let row = gtk::Box::new(Orientation::Horizontal, 8);
-        let apply = gtk::Button::with_label("Apply");
-        apply.add_css_class("suggested-action");
         let import = gtk::Button::with_label("Import from easystroke…");
-        row.append(&apply);
         row.append(&import);
+        row.append(&dim("Settings are saved as you change them."));
         self.content.append(&row);
         self.feedback.set_wrap(true);
         self.content.append(&self.feedback);
-
-        let old = Snapshot::of(c);
         drop(m);
-        let tab = self.clone();
-        apply.connect_clicked(move |_| {
-            let new = Snapshot {
+
+        // The form's values; saving writes those that changed since the
+        // last save (or since the form was built).
+        let read = {
+            let (button, start, hold, score) = (button.clone(), start.clone(), hold.clone(), score.clone());
+            let (trail_on, color, matched, unmatched) = (
+                trail_on.clone(),
+                color.clone(),
+                matched.clone(),
+                unmatched.clone(),
+            );
+            let (width, scale, fade, show_name, font, font_size) = (
+                width.clone(),
+                scale.clone(),
+                fade.clone(),
+                show_name.clone(),
+                font.clone(),
+                font_size.clone(),
+            );
+            let (tp_on, fingers, wait, tp_start, tp_hold) = (
+                tp_on.clone(),
+                fingers.clone(),
+                wait.clone(),
+                tp_start.clone(),
+                tp_hold.clone(),
+            );
+            let (include, exclude, allow_virtual) = (include.clone(), exclude.clone(), allow_virtual.clone());
+            move || Snapshot {
                 button: BUTTONS[button.selected() as usize].to_string(),
                 start: start.value(),
                 hold: hold.value(),
@@ -327,11 +345,50 @@ impl SettingsTab {
                 include: include.text().to_string(),
                 exclude: exclude.text().to_string(),
                 allow_virtual: allow_virtual.text().to_string(),
-            };
-            tab.apply(&old, &new);
+            }
+        };
+        let saved = Rc::new(RefCell::new(read()));
+        let save: Rc<dyn Fn()> = {
+            let tab = self.clone();
+            Rc::new(move || {
+                let new = read();
+                let old = saved.borrow().clone();
+                if tab.save(&old, &new) {
+                    *saved.borrow_mut() = new;
+                }
+            })
+        };
+        let soon = autosave::debounced(&self.pending, {
+            let s = save.clone();
+            move || s()
         });
+        let s = save.clone();
+        button.connect_selected_notify(move |_| s());
+        for spin in [
+            &start, &hold, &score, &width, &scale, &fade, &font_size, &fingers, &wait, &tp_start, &tp_hold,
+        ] {
+            let soon = soon.clone();
+            spin.connect_value_changed(move |_| soon());
+        }
+        for check in [&trail_on, &show_name, &tp_on] {
+            let s = save.clone();
+            check.connect_toggled(move |_| s());
+        }
+        for c in [&color, &matched, &unmatched] {
+            let s = save.clone();
+            c.connect_rgba_notify(move |_| s());
+        }
+        for e in [&font, &include, &exclude, &allow_virtual] {
+            let s = save.clone();
+            autosave::entry(e, &self.pending, move || s());
+        }
         let tab = self.clone();
         import.connect_clicked(move |_| tab.import());
+    }
+
+    /// Saves typing (and spin button clicks) not saved yet.
+    pub fn flush(&self) {
+        self.pending.flush();
     }
 
     fn say(&self, text: &str, error: bool) {
@@ -343,41 +400,64 @@ impl SettingsTab {
         self.feedback.set_text(text);
     }
 
-    fn apply(self: &Rc<Self>, old: &Snapshot, new: &Snapshot) {
+    /// Writes the settings that differ between `old` and `new`; returns
+    /// whether `new` is saved now.
+    fn save(self: &Rc<Self>, old: &Snapshot, new: &Snapshot) -> bool {
         let changes = old.changes(new);
         if changes.is_empty() {
-            self.say("Nothing changed.", false);
-            return;
+            return true;
         }
-        let n = changes.len();
-        let res = self.model.borrow_mut().apply(|e| {
-            for (section, key, v) in changes {
-                e.set_setting(section, key, v)?;
-            }
-            Ok(())
-        });
+        let keys: Vec<&str> = changes.iter().map(|(_, k, _)| *k).collect();
+        let keys = keys.join(", ");
+        let res = self
+            .model
+            .borrow_mut()
+            .apply_merging(Some(&format!("settings:{keys}")), |e| {
+                for (section, key, v) in changes {
+                    e.set_setting(section, key, v)?;
+                }
+                Ok(())
+            });
         match res {
             Ok(()) => {
-                reload_daemon();
                 let restart = old.tp_on != new.tp_on
                     || old.include != new.include
                     || old.exclude != new.exclude
                     || old.allow_virtual != new.allow_virtual;
-                self.after_change();
-                self.say(
-                    &format!(
-                        "Saved {n} setting(s).{}",
-                        if restart {
-                            " Some of them take effect after restarting restroke."
-                        } else {
-                            ""
-                        }
-                    ),
-                    false,
+                // The form already shows the new values: no rebuild.
+                if let Some(cb) = self.gestures.on_change.borrow().as_ref() {
+                    cb();
+                }
+                let what = format!(
+                    "Saved {keys}.{}",
+                    if restart {
+                        " Takes effect after restarting restroke."
+                    } else {
+                        ""
+                    }
                 );
+                self.saved(&what);
+                true
             }
-            Err(e) => self.say(&format!("{e:#}"), true),
+            Err(e) => {
+                self.say(&format!("{e:#}"), true);
+                false
+            }
         }
+    }
+
+    /// Shows `what` and, once the daemon has reloaded, whether it did.
+    fn saved(&self, what: &str) {
+        self.say(what, false);
+        let (fb, what) = (self.feedback.clone(), what.to_string());
+        reload_daemon(move |note, failed| {
+            if fb.text() == what {
+                fb.set_text(&format!("{what}{note}"));
+                if failed {
+                    fb.add_css_class("error");
+                }
+            }
+        });
     }
 
     fn after_change(self: &Rc<Self>) {
@@ -448,12 +528,11 @@ impl SettingsTab {
             let res = tab.model.borrow_mut().import_easystroke(&json);
             match res {
                 Ok(backup) => {
-                    reload_daemon();
                     tab.after_change();
-                    tab.say(
-                        &format!("Imported. Backup of the previous config: {}", backup.display()),
-                        false,
-                    );
+                    tab.saved(&format!(
+                        "Imported. Backup of the previous config: {}",
+                        backup.display()
+                    ));
                 }
                 Err(e) => tab.say(&format!("{e:#}"), true),
             }
@@ -489,37 +568,6 @@ struct Snapshot {
 }
 
 impl Snapshot {
-    fn of(c: &Config) -> Snapshot {
-        let t = &c.trail;
-        let tp = &c.touchpad;
-        Snapshot {
-            button: format!("{:?}", c.tracker.button)
-                .trim_start_matches("BTN_")
-                .to_lowercase(),
-            start: c.tracker.start_distance,
-            hold: c.tracker.hold_timeout.as_millis() as f64,
-            score: c.min_score,
-            trail_on: t.enabled,
-            color: rgba_hex(t.color),
-            matched: rgba_hex(t.matched),
-            unmatched: rgba_hex(t.unmatched),
-            width: t.width,
-            scale: t.scale,
-            fade: t.fade.as_millis() as f64,
-            show_name: t.show_name,
-            font: t.font.clone(),
-            font_size: t.font_size,
-            tp_on: tp.enabled,
-            fingers: tp.tap_fingers as f64,
-            wait: tp.tap_wait_ms as f64,
-            tp_start: tp.start_distance_mm,
-            tp_hold: tp.hold_timeout_ms as f64,
-            include: c.devices.include.join(", "),
-            exclude: c.devices.exclude.join(", "),
-            allow_virtual: c.devices.allow_virtual.join(", "),
-        }
-    }
-
     fn changes(&self, new: &Snapshot) -> Vec<(&'static str, &'static str, Value)> {
         let mut out = Vec::new();
         let close = |a: f64, b: f64| (a - b).abs() < 1e-9;

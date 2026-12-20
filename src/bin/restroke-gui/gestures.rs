@@ -12,6 +12,7 @@ use restroke::config::{Action, Config, Gesture};
 use restroke::config_edit::{ActionSpec, DeleteMode, Editor, OverrideSpec};
 use restroke::scopes::{ScopeId, ScopeKind};
 
+use crate::autosave::{self, Pending};
 use crate::client;
 use crate::model::{Model, Sel};
 use crate::thumb;
@@ -35,6 +36,26 @@ pub struct GesturesTab {
     recording: RefCell<Option<std::os::unix::net::UnixStream>>,
     /// Called after every change (e.g. to update the Undo button).
     pub on_change: RefCell<Option<Box<dyn Fn()>>>,
+    /// Unsaved typing in the group/app panel and in the gesture editor.
+    scope_pending: Pending,
+    editor_pending: Pending,
+    /// A refresh scheduled for when GTK is idle (see [`Refresh`]).
+    refresh_scheduled: Cell<Option<Refresh>>,
+    /// Focus the gesture name when the editor is next built (new gesture).
+    focus_name: Cell<bool>,
+}
+
+/// What to rebuild after a change. Saving a field doesn't rebuild the panel
+/// it's in, so typing and focus aren't disturbed.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+enum Refresh {
+    Nothing,
+    /// The tree and the gesture list (names, actions, marks).
+    Lists,
+    /// Those and the gesture editor.
+    ListsAndEditor,
+    /// Everything.
+    All,
 }
 
 fn label(text: &str) -> gtk::Label {
@@ -69,6 +90,16 @@ fn clear(b: &gtk::Box) {
     }
 }
 
+/// A gesture needs an action before it can be enabled.
+fn set_enabled_sensitivity(enabled: &gtk::CheckButton, has_action: bool) {
+    enabled.set_sensitive(has_action);
+    enabled.set_tooltip_text(if has_action {
+        None
+    } else {
+        Some("Choose an action first; that enables it")
+    });
+}
+
 /// How a gesture relates to the selected group/app.
 enum Here {
     /// Defined here (or viewing global): its own action.
@@ -80,11 +111,17 @@ enum Here {
     /// Turned off here (or in an enclosing group).
     Off,
     Disabled,
+    /// Disabled because it has no action yet (e.g. new).
+    NoAction,
 }
 
 fn here(g: &Gesture, sel: Option<ScopeId>, chain: &[ScopeId]) -> Here {
     if !g.enabled {
-        return Here::Disabled;
+        return if g.action.is_none() {
+            Here::NoAction
+        } else {
+            Here::Disabled
+        };
     }
     if g.scope == sel {
         return Here::Own(g.action.as_ref().map(Action::describe));
@@ -181,6 +218,10 @@ impl GesturesTab {
             rebuilding: Cell::new(false),
             recording: RefCell::new(None),
             on_change: RefCell::new(None),
+            scope_pending: Pending::default(),
+            editor_pending: Pending::default(),
+            refresh_scheduled: Cell::new(None),
+            focus_name: Cell::new(false),
         });
 
         let t = tab.clone();
@@ -235,17 +276,26 @@ impl GesturesTab {
         self.feedback.set_text(text);
     }
 
-    /// Applies a change to the config; on success reloads the daemon and
-    /// refreshes the view.
-    fn change(self: &Rc<Self>, what: &str, f: impl FnOnce(&mut Editor) -> anyhow::Result<()>) -> bool {
-        let res = self.model.borrow_mut().apply(f);
+    /// Applies a change to the config and reloads the daemon. `merge`: edits
+    /// with the same key in a row are one undo step (typing in a field).
+    fn change(
+        self: &Rc<Self>,
+        what: &str,
+        refresh: Refresh,
+        merge: Option<&str>,
+        f: impl FnOnce(&mut Editor) -> anyhow::Result<()>,
+    ) -> bool {
+        let res = self.model.borrow_mut().apply_merging(merge, f);
         match res {
             Ok(()) => {
-                self.say(what);
-                reload_daemon();
-                self.refresh();
+                self.saved(what);
                 if let Some(cb) = self.on_change.borrow().as_ref() {
                     cb();
+                }
+                if refresh == Refresh::All {
+                    self.refresh();
+                } else {
+                    self.refresh_soon(refresh);
                 }
                 true
             }
@@ -254,6 +304,53 @@ impl GesturesTab {
                 false
             }
         }
+    }
+
+    /// Shows `what` and, once the daemon has reloaded, whether it did.
+    pub fn saved(self: &Rc<Self>, what: &str) {
+        self.say(what);
+        let (fb, what) = (self.feedback.clone(), what.to_string());
+        reload_daemon(move |result, failed| {
+            // Unless something else was shown in the meantime.
+            if fb.text() == what {
+                fb.set_text(&format!("{what}{result}"));
+                if failed {
+                    fb.add_css_class("error");
+                }
+            }
+        });
+    }
+
+    /// Rebuilds (at least) `what` when GTK is idle: never in the middle of
+    /// a signal of a widget that would be rebuilt.
+    fn refresh_soon(self: &Rc<Self>, what: Refresh) {
+        if what == Refresh::Nothing {
+            return;
+        }
+        let before = self.refresh_scheduled.get();
+        self.refresh_scheduled
+            .set(Some(before.map_or(what, |b| b.max(what))));
+        if before.is_some() {
+            return;
+        }
+        let t = self.clone();
+        glib::idle_add_local_once(move || match t.refresh_scheduled.take() {
+            Some(Refresh::All) => t.refresh(),
+            Some(r) => {
+                t.refresh_tree();
+                t.refresh_list();
+                if r == Refresh::ListsAndEditor {
+                    t.refresh_editor();
+                }
+            }
+            None => {}
+        });
+    }
+
+    /// Saves typing that isn't saved yet.
+    pub fn flush(&self) {
+        self.scope_pending.flush();
+        self.editor_pending.flush();
     }
 
     pub fn refresh(self: &Rc<Self>) {
@@ -373,6 +470,8 @@ impl GesturesTab {
         };
         let ok = self.change(
             &format!("Added \"{base}\". Rename it and set its windows above."),
+            Refresh::Nothing,
+            None,
             |e| {
                 if app {
                     e.add_app(
@@ -394,6 +493,7 @@ impl GesturesTab {
     // ------------------------------------------------------------ scope panel
 
     fn refresh_scope_panel(self: &Rc<Self>) {
+        self.scope_pending.reset();
         clear(&self.scope_panel);
         let m = self.model.borrow();
         let Some(c) = &m.config else {
@@ -415,6 +515,8 @@ impl GesturesTab {
         };
         let s = c.scopes.get(id);
         let is_app = matches!(s.kind, ScopeKind::App(_));
+        // The current name: renaming changes it while this panel stays.
+        let cur_name = Rc::new(RefCell::new(s.name.clone()));
 
         // Name and group.
         let row = hbox(8);
@@ -441,6 +543,34 @@ impl GesturesTab {
         // Window rules (apps).
         let rules_box = vbox(4);
         let rule_entries: Rc<RefCell<Vec<(gtk::Entry, gtk::Entry, gtk::Box)>>> = Rc::default();
+        let save_rules: Rc<dyn Fn()> = {
+            let (t, entries, cn) = (self.clone(), rule_entries.clone(), cur_name.clone());
+            Rc::new(move || {
+                let rules: Vec<(Option<String>, Option<String>)> = entries
+                    .borrow()
+                    .iter()
+                    .map(|(c, ti, _)| {
+                        let opt = |s: glib::GString| Some(s.trim().to_string()).filter(|s| !s.is_empty());
+                        (opt(c.text()), opt(ti.text()))
+                    })
+                    .filter(|(c, ti)| c.is_some() || ti.is_some())
+                    .collect();
+                let name = cn.borrow().clone();
+                if rules == app_rules(&t.model.borrow().editor.text(), &name) {
+                    return;
+                }
+                if rules.is_empty() {
+                    t.error("Not saved: an app needs a window rule (a class and/or a title).");
+                    return;
+                }
+                t.change(
+                    &format!("Saved the windows of \"{name}\""),
+                    Refresh::Nothing,
+                    Some(&format!("rules:{id}")),
+                    |e| e.set_app_matches(&name, &rules),
+                );
+            })
+        };
         if is_app {
             let text = m.editor.text();
             let rules = app_rules(&text, &s.name);
@@ -453,6 +583,7 @@ impl GesturesTab {
             let add_rule_row = {
                 let rules_box = rules_box.clone();
                 let entries = rule_entries.clone();
+                let (t, save_rules) = (self.clone(), save_rules.clone());
                 move |class: &str, title: &str| {
                     let r = hbox(6);
                     let ce = gtk::Entry::new();
@@ -463,6 +594,10 @@ impl GesturesTab {
                     te.set_placeholder_text(Some("title"));
                     te.set_text(title);
                     te.set_hexpand(true);
+                    for e in [&ce, &te] {
+                        let sr = save_rules.clone();
+                        autosave::entry(e, &t.scope_pending, move || sr());
+                    }
                     let rm = gtk::Button::from_icon_name("list-remove-symbolic");
                     rm.set_tooltip_text(Some("Remove this alternative"));
                     r.append(&ce);
@@ -470,13 +605,16 @@ impl GesturesTab {
                     r.append(&rm);
                     rules_box.append(&r);
                     entries.borrow_mut().push((ce, te, r.clone()));
-                    let (entries, rules_box) = (entries.clone(), rules_box.clone());
+                    let (entries, rules_box, sr) = (entries.clone(), rules_box.clone(), save_rules.clone());
                     rm.connect_clicked(move |_| {
-                        let mut list = entries.borrow_mut();
-                        if let Some(pos) = list.iter().position(|(_, _, b)| *b == r) {
-                            let (_, _, b) = list.remove(pos);
-                            rules_box.remove(&b);
+                        {
+                            let mut list = entries.borrow_mut();
+                            if let Some(pos) = list.iter().position(|(_, _, b)| *b == r) {
+                                let (_, _, b) = list.remove(pos);
+                                rules_box.remove(&b);
+                            }
                         }
+                        sr();
                     });
                 }
             };
@@ -496,8 +634,8 @@ impl GesturesTab {
             self.scope_panel.append(&buttons);
             let arr = add_rule_row.clone();
             add_rule.connect_clicked(move |_| arr("", ""));
-            let (t, entries) = (self.clone(), rule_entries.clone());
-            pick.connect_clicked(move |b| t.pick_window(b, entries.clone()));
+            let (t, entries, sr) = (self.clone(), rule_entries.clone(), save_rules.clone());
+            pick.connect_clicked(move |b| t.pick_window(b, entries.clone(), sr.clone()));
         }
 
         // App settings.
@@ -526,67 +664,99 @@ impl GesturesTab {
         self.scope_panel.append(&row);
 
         let row = hbox(8);
-        let apply = gtk::Button::with_label("Apply");
-        apply.add_css_class("suggested-action");
         let delete = gtk::Button::with_label("Delete…");
         delete.add_css_class("destructive-action");
-        row.append(&apply);
         row.append(&delete);
         self.scope_panel.append(&row);
+        drop(m);
 
-        let old_name = s.name.clone();
-        let t = self.clone();
-        apply.connect_clicked(move |_| {
-            let new_name = name.text().trim().to_string();
-            let group = group_ids.get(group_dd.selected() as usize).copied().flatten();
+        // Saving: each field on its own, as it's changed.
+        let (t, cn, entry) = (self.clone(), cur_name.clone(), name.downgrade());
+        autosave::entry(&name, &self.scope_pending, move || {
+            let Some(entry) = entry.upgrade() else { return };
+            let new = entry.text().trim().to_string();
+            let old = cn.borrow().clone();
+            if new == old {
+                return;
+            }
+            let ok = t.change(
+                &format!("Renamed \"{old}\" to \"{new}\""),
+                Refresh::ListsAndEditor,
+                Some(&format!("scope-name:{id}")),
+                |e| e.rename_scope(&old, &new),
+            );
+            if ok {
+                *cn.borrow_mut() = new.clone();
+                let mut m = t.model.borrow_mut();
+                if m.sel == Sel::Scope(old) {
+                    m.sel = Sel::Scope(new);
+                }
+            }
+        });
+        let (t, cn) = (self.clone(), cur_name.clone());
+        group_dd.connect_selected_notify(move |dd| {
+            let group = group_ids.get(dd.selected() as usize).copied().flatten();
+            let name = cn.borrow().clone();
             let group_name = {
                 let m = t.model.borrow();
                 group.and_then(|g| m.config.as_ref().map(|c| c.scopes.name(g).to_string()))
             };
-            let gestures = match gest_dd.selected() {
-                1 => Some(true),
-                2 => Some(false),
-                _ => None,
+            let into = group_name
+                .as_deref()
+                .map_or("the top level".to_string(), |g| format!("\"{g}\""));
+            t.change(
+                &format!("Moved \"{name}\" into {into}"),
+                Refresh::Nothing,
+                None,
+                |e| e.move_scope(&name, group_name.as_deref()),
+            );
+            // Also after a refusal, so the drop-down shows the truth again.
+            t.refresh_soon(Refresh::All);
+        });
+        let (t, cn) = (self.clone(), cur_name.clone());
+        gest_dd.connect_selected_notify(move |dd| {
+            let (gestures, what) = match dd.selected() {
+                1 => (Some(true), "on"),
+                2 => (Some(false), "off"),
+                _ => (None, "as in the enclosing group"),
             };
-            let button = match btn_dd.selected() {
+            let name = cn.borrow().clone();
+            t.change(
+                &format!("Gestures in \"{name}\": {what}"),
+                Refresh::Lists,
+                None,
+                |e| e.set_scope_gestures(&name, gestures),
+            );
+        });
+        let (t, cn) = (self.clone(), cur_name.clone());
+        btn_dd.connect_selected_notify(move |dd| {
+            let button = match dd.selected() {
                 0 => None,
                 n => BUTTONS.get(n as usize - 1).copied(),
             };
-            let rules: Vec<(Option<String>, Option<String>)> = rule_entries
-                .borrow()
-                .iter()
-                .map(|(c, ti, _)| {
-                    let opt = |s: glib::GString| Some(s.trim().to_string()).filter(|s| !s.is_empty());
-                    (opt(c.text()), opt(ti.text()))
-                })
-                .filter(|(c, ti)| c.is_some() || ti.is_some())
-                .collect();
-            let old = old_name.clone();
-            let ok = t.change(&format!("Saved \"{new_name}\""), |e| {
-                if new_name != old {
-                    e.rename_scope(&old, &new_name)?;
-                }
-                e.move_scope(&new_name, group_name.as_deref())?;
-                e.set_scope_gestures(&new_name, gestures)?;
-                e.set_scope_button(&new_name, button)?;
-                if is_app {
-                    e.set_app_matches(&new_name, &rules)?;
-                }
-                Ok(())
-            });
-            if ok {
-                t.model.borrow_mut().sel = Sel::Scope(new_name.clone());
-                t.refresh();
-            }
+            let name = cn.borrow().clone();
+            t.change(
+                &format!(
+                    "Gesture button in \"{name}\": {}",
+                    button.unwrap_or("as in the enclosing group")
+                ),
+                Refresh::Lists,
+                None,
+                |e| e.set_scope_button(&name, button),
+            );
         });
-        let (t, name) = (self.clone(), s.name.clone());
-        delete.connect_clicked(move |_| t.delete_scope(&name, is_app));
+        let t = self.clone();
+        delete.connect_clicked(move |_| {
+            let name = cur_name.borrow().clone();
+            t.delete_scope(&name, is_app)
+        });
     }
 
     fn pick_window(
         self: &Rc<Self>,
         button: &gtk::Button,
         entries: Rc<RefCell<Vec<(gtk::Entry, gtk::Entry, gtk::Box)>>>,
+        save_rules: Rc<dyn Fn()>,
     ) {
         let remaining = Rc::new(Cell::new(3));
         button.set_sensitive(false);
@@ -601,20 +771,23 @@ impl GesturesTab {
                 ));
                 return glib::ControlFlow::Continue;
             }
-            let (t, b, entries) = (t.clone(), b.clone(), entries.clone());
+            let (t, b, entries, save_rules) = (t.clone(), b.clone(), entries.clone(), save_rules.clone());
             glib::spawn_future_local(async move {
                 let res = gio::spawn_blocking(client::window).await;
                 b.set_sensitive(true);
                 match res {
                     Ok(Ok((class, title))) if !class.is_empty() => {
-                        let list = entries.borrow();
-                        if let Some((ce, _, _)) =
-                            list.iter().find(|(c, _, _)| c.text().is_empty()).or(list.first())
                         {
-                            ce.set_text(&regex_escape(&class));
+                            let list = entries.borrow();
+                            if let Some((ce, _, _)) =
+                                list.iter().find(|(c, _, _)| c.text().is_empty()).or(list.first())
+                            {
+                                ce.set_text(&regex_escape(&class));
+                            }
                         }
+                        save_rules();
                         t.say(&format!(
-                            "Picked class \"{class}\" (title: \"{title}\"). Click Apply to save; add a title to narrow it down."
+                            "Picked class \"{class}\" (title: \"{title}\"); add a title to narrow it down."
                         ));
                     }
                     Ok(Ok(_)) => t.error("No window information: is restroke running under Hyprland?"),
@@ -677,7 +850,7 @@ impl GesturesTab {
                 (Ok(2), false) => DeleteMode::WithContents,
                 _ => return,
             };
-            let ok = t.change(&format!("Deleted \"{name}\""), |e| {
+            let ok = t.change(&format!("Deleted \"{name}\""), Refresh::Nothing, None, |e| {
                 e.delete_scope(&name, mode).map(|_| ())
             });
             if ok {
@@ -744,6 +917,7 @@ impl GesturesTab {
                 Here::Overridden(a) => (format!("{a}   (changed here)"), false),
                 Here::Off => ("off here".to_string(), true),
                 Here::Disabled => ("disabled".to_string(), true),
+                Here::NoAction => ("no action yet".to_string(), true),
             };
             let al = dim(&action_text);
             al.set_ellipsize(gtk::pango::EllipsizeMode::End);
@@ -773,7 +947,9 @@ impl GesturesTab {
         };
         let mut idx = None;
         let ok = self.change(
-            "New gesture: give it a name and an action, then record its shape",
+            "New gesture: name it, choose an action (that enables it) and record its shape. Changes are saved as you make them.",
+            Refresh::Nothing,
+            None,
             |e| {
                 idx = Some(e.add_gesture("New gesture", scope.as_deref(), None, &[])?);
                 Ok(())
@@ -781,13 +957,15 @@ impl GesturesTab {
         );
         if ok {
             self.model.borrow_mut().gesture = idx;
-            self.refresh_right();
+            self.focus_name.set(true);
+            self.refresh();
         }
     }
 
     // ------------------------------------------------------------ editor
 
     fn refresh_editor(self: &Rc<Self>) {
+        self.editor_pending.reset();
         clear(&self.editor);
         let m = self.model.borrow();
         let (Some(c), Some(i)) = (&m.config, m.gesture) else {
@@ -810,6 +988,7 @@ impl GesturesTab {
         row.append(&name);
         let enabled = gtk::CheckButton::with_label("Enabled");
         enabled.set_active(g.enabled);
+        set_enabled_sensitivity(&enabled, g.action.is_some());
         row.append(&enabled);
         self.editor.append(&row);
         // Where the gesture belongs; for its own view it can be moved.
@@ -835,6 +1014,7 @@ impl GesturesTab {
 
         // Inherited gestures: what happens in the selected group/app.
         let here_choice = Rc::new(Cell::new(0u8)); // 0 inherited, 1 own action, 2 off
+        let mut here_buttons = Vec::new();
 
         let action_spec_shown: Option<ActionSpec> = if inherited {
             let s = sel.expect("inherited implies a selection");
@@ -847,24 +1027,12 @@ impl GesturesTab {
             let r_off = gtk::ToggleButton::with_label("off");
             r_own.set_group(Some(&r_inh));
             r_off.set_group(Some(&r_inh));
-            match &ov {
-                None => r_inh.set_active(true),
-                Some(Some(_)) => r_own.set_active(true),
-                Some(None) => r_off.set_active(true),
-            }
             here_choice.set(match &ov {
                 None => 0,
                 Some(Some(_)) => 1,
                 Some(None) => 2,
             });
-            for (b, v) in [(&r_inh, 0u8), (&r_own, 1), (&r_off, 2)] {
-                let hc = here_choice.clone();
-                b.connect_toggled(move |b| {
-                    if b.is_active() {
-                        hc.set(v);
-                    }
-                });
-            }
+            [&r_inh, &r_own, &r_off][here_choice.get() as usize].set_active(true);
             let segmented = hbox(0);
             segmented.add_css_class("linked");
             segmented.append(&r_inh);
@@ -872,6 +1040,7 @@ impl GesturesTab {
             segmented.append(&r_off);
             row.append(&segmented);
             self.editor.append(&row);
+            here_buttons = vec![(r_inh, 0u8), (r_own, 1), (r_off, 2)];
             match ov {
                 Some(Some(a)) => Some(spec_of(&a)),
                 _ => g
@@ -884,8 +1053,8 @@ impl GesturesTab {
         };
 
         // Action.
-        let row = hbox(8);
-        row.append(&label("Action:"));
+        let action_row = hbox(8);
+        action_row.append(&label("Action:"));
         let types: Vec<&str> = if inherited {
             ACTION_TYPES[..4].to_vec()
         } else {
@@ -905,15 +1074,20 @@ impl GesturesTab {
                 button_dd.set_selected(BUTTONS.iter().position(|x| *x == b).unwrap_or(1) as u32);
                 (3, String::new())
             }
-            None => (if inherited { 0 } else { 4 }, String::new()),
+            // No action (yet): offer a command, ready to type.
+            None => (0, String::new()),
         };
         type_dd.set_selected(ty);
         value.set_text(&val);
-        row.append(&type_dd);
-        row.append(&value);
-        row.append(&capture);
-        row.append(&button_dd);
-        self.editor.append(&row);
+        action_row.append(&type_dd);
+        action_row.append(&value);
+        action_row.append(&capture);
+        action_row.append(&button_dd);
+        if inherited {
+            // Only an own action here is edited here.
+            action_row.set_sensitive(here_choice.get() == 1);
+        }
+        self.editor.append(&action_row);
         let update_visibility = {
             let (value, capture, button_dd) = (value.clone(), capture.clone(), button_dd.clone());
             move |ty: u32| {
@@ -929,16 +1103,11 @@ impl GesturesTab {
             }
         };
         update_visibility(ty);
-        type_dd.connect_selected_notify(move |dd| update_visibility(dd.selected()));
-        self.setup_key_capture(&capture, &value, &type_dd);
 
-        // Apply / delete.
+        // Delete.
         let row = hbox(8);
-        let apply = gtk::Button::with_label("Apply");
-        apply.add_css_class("suggested-action");
         let delete = gtk::Button::with_label("Delete gesture…");
         delete.add_css_class("destructive-action");
-        row.append(&apply);
         row.append(&delete);
         if inherited {
             row.append(&dim("Name, Enabled and Delete apply to the gesture everywhere."));
@@ -965,7 +1134,7 @@ impl GesturesTab {
             rm.set_tooltip_text(Some("Remove this shape"));
             let t = self.clone();
             rm.connect_clicked(move |_| {
-                t.change("Removed a shape", |e| e.remove_stroke(i, v));
+                t.change("Removed a shape", Refresh::All, None, |e| e.remove_stroke(i, v));
             });
             cell.append(&rm);
             shapes.insert(&cell, -1);
@@ -985,66 +1154,244 @@ impl GesturesTab {
 
         let t = self.clone();
         record.connect_clicked(move |b| t.record(b, i));
-
-        let place_names: Vec<Option<String>> = {
-            let m = self.model.borrow();
-            let c = m.config.as_ref().expect("config");
-            place_ids
-                .iter()
-                .map(|p| p.map(|s| c.scopes.name(s).to_string()))
-                .collect()
-        };
         let t = self.clone();
-        apply.connect_clicked(move |_| {
-            let ty = type_dd.selected();
-            let text = value.text().trim().to_string();
-            let spec = match ty {
-                0 => Some(ActionSpec::Command(text)),
-                1 => Some(ActionSpec::Key(text)),
-                2 => Some(ActionSpec::Keys(
-                    text.split(',')
-                        .map(str::trim)
-                        .filter(|s| !s.is_empty())
-                        .map(str::to_string)
-                        .collect(),
-                )),
-                3 => Some(ActionSpec::Button(
-                    BUTTONS[button_dd.selected() as usize].to_string(),
-                )),
-                _ => None,
-            };
-            let new_name = name.text().trim().to_string();
-            let on = enabled.is_active();
-            let place: Option<String> = place_names.get(place_dd.selected() as usize).cloned().flatten();
-            let choice = here_choice.get();
-            let sel_name = sel_name.clone();
-            t.change(&format!("Saved \"{new_name}\""), |e| {
-                e.rename_gesture(i, &new_name)?;
-                if inherited {
-                    let scope = sel_name.as_deref().expect("selection");
-                    let ov = match choice {
-                        1 => Some(OverrideSpec::Action(
-                            spec.ok_or_else(|| anyhow::anyhow!("choose an action"))?,
-                        )),
-                        2 => Some(OverrideSpec::Off),
-                        _ => None,
-                    };
-                    e.set_override(i, scope, ov)?;
-                    e.set_gesture_enabled(i, on)?;
-                } else {
-                    let has_action = spec.is_some();
-                    e.set_gesture_action(i, spec)?;
-                    e.set_gesture_enabled(i, on && has_action)?;
-                    e.set_gesture_scope(i, place.as_deref())?;
-                }
-                Ok(())
-            });
+        delete.connect_clicked(move |_| {
+            let name = g_name(&t.model.borrow(), i);
+            t.delete_gesture(i, &name)
         });
-        let (t, gname) = (self.clone(), g_name(&self.model.borrow(), i));
-        delete.connect_clicked(move |_| t.delete_gesture(i, &gname));
+
+        // Saving: each field on its own, as it's changed.
+        let (t, entry) = (self.clone(), name.downgrade());
+        autosave::entry(&name, &self.editor_pending, move || {
+            let Some(entry) = entry.upgrade() else { return };
+            let new = entry.text().trim().to_string();
+            let old = g_name(&t.model.borrow(), i);
+            if new != old {
+                t.change(
+                    &format!("Renamed \"{old}\" to \"{new}\""),
+                    Refresh::Lists,
+                    Some(&format!("gesture-name:{i}")),
+                    |e| e.rename_gesture(i, &new),
+                );
+            }
+        });
+        let t = self.clone();
+        enabled.connect_toggled(move |b| {
+            let on = b.is_active();
+            let Some((cur, name)) = t.with_gesture(i, |g| (g.enabled, g.name.clone())) else {
+                return;
+            };
+            if on != cur {
+                let what = if on { "Enabled" } else { "Disabled" };
+                t.change(&format!("{what} \"{name}\""), Refresh::Lists, None, |e| {
+                    e.set_gesture_enabled(i, on)
+                });
+            }
+        });
+        let t = self.clone();
+        place_dd.connect_selected_notify(move |dd| {
+            let place = place_ids.get(dd.selected() as usize).copied().flatten();
+            let Some((scope, name)) = t.with_gesture(i, |g| (g.scope, g.name.clone())) else {
+                return;
+            };
+            if place == scope {
+                return;
+            }
+            let place_name = {
+                let m = t.model.borrow();
+                place.and_then(|p| m.config.as_ref().map(|c| c.scopes.name(p).to_string()))
+            };
+            let to = place_name
+                .as_deref()
+                .map_or("global".to_string(), |p| format!("\"{p}\""));
+            let ok = t.change(
+                &format!("Moved \"{name}\" to {to}"),
+                Refresh::Nothing,
+                None,
+                |e| e.set_gesture_scope(i, place_name.as_deref()),
+            );
+            if ok {
+                // Follow the gesture to where it belongs now.
+                let mut m = t.model.borrow_mut();
+                m.sel = place_name.map_or(Sel::Global, Sel::Scope);
+                m.gesture = Some(i);
+            }
+            t.refresh_soon(Refresh::All);
+        });
+
+        // The action shown, or a hint for what's missing.
+        let read_spec: Rc<dyn Fn() -> Result<Option<ActionSpec>, &'static str>> = {
+            let (type_dd, value, button_dd) = (type_dd.clone(), value.downgrade(), button_dd.clone());
+            Rc::new(move || {
+                let text = value
+                    .upgrade()
+                    .map(|v| v.text().trim().to_string())
+                    .unwrap_or_default();
+                let ty = type_dd.selected();
+                if ty <= 2 && text.is_empty() {
+                    return Err(match ty {
+                        0 => "Type the command to run; it's saved as you type.",
+                        1 => "Click \"Press keys…\" and press the key combination, or type it.",
+                        _ => "Click \"Press keys…\" and press each key combination, or type them.",
+                    });
+                }
+                Ok(match ty {
+                    0 => Some(ActionSpec::Command(text)),
+                    1 => Some(ActionSpec::Key(text)),
+                    2 => Some(ActionSpec::Keys(
+                        text.split(',')
+                            .map(str::trim)
+                            .filter(|s| !s.is_empty())
+                            .map(str::to_string)
+                            .collect(),
+                    )),
+                    3 => Some(ActionSpec::Button(
+                        BUTTONS[button_dd.selected() as usize].to_string(),
+                    )),
+                    _ => None,
+                })
+            })
+        };
+        // Saves the action (own gesture) or what happens in the selected
+        // group/app (inherited gesture).
+        let save_action: Rc<dyn Fn()> = {
+            let (t, read_spec, here_choice, enabled) = (
+                self.clone(),
+                read_spec.clone(),
+                here_choice.clone(),
+                enabled.clone(),
+            );
+            Rc::new(move || {
+                let Some((name, action, overrides)) = t.with_gesture(i, |g| {
+                    let overrides: Vec<(ScopeId, OverrideSpec)> = g
+                        .overrides
+                        .iter()
+                        .map(|(s, a)| {
+                            (
+                                *s,
+                                a.as_ref()
+                                    .map_or(OverrideSpec::Off, |a| OverrideSpec::Action(spec_of(a))),
+                            )
+                        })
+                        .collect();
+                    (g.name.clone(), g.action.as_ref().map(spec_of), overrides)
+                }) else {
+                    return;
+                };
+                if inherited {
+                    let scope = sel_name.clone().expect("inherited implies a selection");
+                    let sid = sel.expect("inherited implies a selection");
+                    let ov = match here_choice.get() {
+                        0 => None,
+                        2 => Some(OverrideSpec::Off),
+                        _ => match read_spec() {
+                            Ok(Some(spec)) => Some(OverrideSpec::Action(spec)),
+                            Ok(None) => return,
+                            Err(hint) => return t.say(hint),
+                        },
+                    };
+                    let current = overrides.into_iter().find(|(o, _)| *o == sid).map(|(_, a)| a);
+                    if ov == current {
+                        return;
+                    }
+                    let what = match &ov {
+                        None => "as inherited",
+                        Some(OverrideSpec::Off) => "off",
+                        Some(OverrideSpec::Action(_)) => "own action",
+                    };
+                    t.change(
+                        &format!("\"{name}\" in \"{scope}\": {what}"),
+                        Refresh::Lists,
+                        Some(&format!("override:{i}:{sid}")),
+                        |e| e.set_override(i, &scope, ov),
+                    );
+                    return;
+                }
+                let spec = match read_spec() {
+                    Ok(s) => s,
+                    Err(hint) => return t.say(hint),
+                };
+                let current = action;
+                if spec == current {
+                    return;
+                }
+                // Giving an action to a gesture that had none enables it.
+                let enable = spec.is_some() && current.is_none();
+                let what = match (&spec, enable) {
+                    (None, _) => format!("\"{name}\" has no action, so it's disabled"),
+                    (Some(_), true) => format!("Saved the action of \"{name}\"; it's enabled now"),
+                    (Some(_), false) => format!("Saved the action of \"{name}\""),
+                };
+                let has_action = spec.is_some();
+                let ok = t.change(&what, Refresh::Lists, Some(&format!("action:{i}")), |e| {
+                    e.set_gesture_action(i, spec)?;
+                    if enable {
+                        e.set_gesture_enabled(i, true)?;
+                    }
+                    Ok(())
+                });
+                if ok && let Some(on) = t.with_gesture(i, |g| g.enabled) {
+                    // Its handler sees no difference with the config.
+                    enabled.set_active(on);
+                    set_enabled_sensitivity(&enabled, has_action);
+                }
+            })
+        };
+        let commit_value = {
+            let sa = save_action.clone();
+            autosave::entry(&value, &self.editor_pending, move || sa())
+        };
+        let (sa, last_ty, v) = (save_action.clone(), Cell::new(ty), value.clone());
+        type_dd.connect_selected_notify(move |dd| {
+            let ty = dd.selected();
+            let prev = last_ty.replace(ty);
+            update_visibility(ty);
+            // A command and key names don't make sense as each other.
+            if ty <= 2 && prev <= 2 && (ty == 0) != (prev == 0) {
+                v.set_text("");
+            }
+            sa();
+        });
+        let sa = save_action.clone();
+        button_dd.connect_selected_notify(move |_| sa());
+        self.setup_key_capture(&capture, &value, &type_dd, commit_value);
+        for (b, v) in here_buttons {
+            let (hc, sa, row, t) = (
+                here_choice.clone(),
+                save_action.clone(),
+                action_row.clone(),
+                self.clone(),
+            );
+            b.connect_toggled(move |b| {
+                if b.is_active() {
+                    hc.set(v);
+                    row.set_sensitive(v == 1);
+                    sa();
+                    // Show the action that applies now.
+                    if v != 1 {
+                        t.refresh_soon(Refresh::ListsAndEditor);
+                    }
+                }
+            });
+        }
+
+        if self.focus_name.replace(false) {
+            name.grab_focus();
+        }
     }
 
-    fn setup_key_capture(&self, button: &gtk::Button, entry: &gtk::Entry, type_dd: &gtk::DropDown) {
+    /// Looks at the gesture `i` as it is in the config now.
+    fn with_gesture<R>(&self, i: usize, f: impl FnOnce(&Gesture) -> R) -> Option<R> {
+        self.model.borrow().config.as_ref()?.gestures.get(i).map(f)
+    }
+
+    fn setup_key_capture(
+        &self,
+        button: &gtk::Button,
+        entry: &gtk::Entry,
+        type_dd: &gtk::DropDown,
+        commit: Rc<dyn Fn()>,
+    ) {
         let capturing = Rc::new(Cell::new(false));
         let keys = gtk::EventControllerKey::new();
         let (c, b) = (capturing.clone(), button.clone());
@@ -1098,6 +1445,7 @@ impl GesturesTab {
             }
             c.set(false);
             b.set_label("Press keys…");
+            commit();
             glib::Propagation::Stop
         });
         button.add_controller(keys);
@@ -1138,7 +1486,10 @@ impl GesturesTab {
                         .filter(|(n, s)| *s > min && !n.starts_with(&name))
                         .map(|(n, s)| format!("\"{n}\" ({s:.2})"))
                         .collect();
-                    if t.change("Added the shape", |e| e.add_stroke(i, &points)) && !similar.is_empty() {
+                    if t.change("Added the shape", Refresh::All, None, |e| {
+                        e.add_stroke(i, &points)
+                    }) && !similar.is_empty()
+                    {
                         t.error(&format!(
                             "Added. Note: it also looks like {}; the best match wins.",
                             similar.join(", ")
@@ -1164,9 +1515,13 @@ impl GesturesTab {
             .build();
         let (t, name) = (self.clone(), name.to_string());
         dialog.choose(Some(&window), gio::Cancellable::NONE, move |res| {
-            if res == Ok(1) && t.change(&format!("Deleted \"{name}\""), |e| e.delete_gesture(i)) {
+            if res == Ok(1)
+                && t.change(&format!("Deleted \"{name}\""), Refresh::Nothing, None, |e| {
+                    e.delete_gesture(i)
+                })
+            {
                 t.model.borrow_mut().gesture = None;
-                t.refresh_right();
+                t.refresh();
             }
         });
     }
@@ -1228,10 +1583,20 @@ fn app_rules(text: &str, app: &str) -> Vec<(Option<String>, Option<String>)> {
     }
 }
 
-/// Asks the daemon to reload, in the background (it may not be running).
-pub fn reload_daemon() {
-    glib::spawn_future_local(async {
-        let _ = gio::spawn_blocking(client::reload).await;
+/// Asks the daemon to reload, in the background, then calls `done` with a
+/// note to show after "Saved …" and whether it's a failure.
+pub fn reload_daemon(done: impl FnOnce(&str, bool) + 'static) {
+    glib::spawn_future_local(async move {
+        let (note, failed) = match gio::spawn_blocking(client::reload).await {
+            Ok(Ok(Some(_))) => (" · restroke reloaded".to_string(), false),
+            Ok(Ok(None)) => (
+                " · restroke isn't running; it uses this when started".to_string(),
+                false,
+            ),
+            Ok(Err(e)) => (format!(" · but restroke couldn't reload it: {e:#}"), true),
+            Err(_) => (String::new(), false),
+        };
+        done(&note, failed);
     });
 }
 

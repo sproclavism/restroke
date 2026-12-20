@@ -44,10 +44,17 @@ pub fn is_running() -> bool {
     call(&Request::Status, Duration::from_secs(1)).is_ok()
 }
 
-pub fn reload() -> Result<String> {
-    Ok(call(&Request::Reload, Duration::from_secs(5))?
-        .message
-        .unwrap_or_default())
+/// Asks the daemon to reload its config: `Ok(Some(message))` if it did,
+/// `Ok(None)` if it isn't running, an error if the reload failed.
+pub fn reload() -> Result<Option<String>> {
+    if UnixStream::connect(ipc::socket_path()).is_err() {
+        return Ok(None);
+    }
+    Ok(Some(
+        call(&Request::Reload, Duration::from_secs(5))?
+            .message
+            .unwrap_or_default(),
+    ))
 }
 
 pub fn window() -> Result<(String, String)> {

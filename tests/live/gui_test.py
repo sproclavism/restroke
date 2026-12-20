@@ -77,7 +77,7 @@ def main():
 
     def screenshot(name):
         for c in json.loads(hypr("clients", "-j")):
-            if c["class"] == "restroke-gui":
+            if c["class"] == "restroke-gui" and c["pid"] == gui.pid:
                 x, y = c["at"]; w, h = c["size"]
                 subprocess.run(["grim", "-g", f"{x},{y} {w}x{h}", str(s.tmp / f"{name}.png")])
 
@@ -86,7 +86,7 @@ def main():
         check("daemon grabs the fake mouse", wait_for(lambda: s.grabbed(FAKE_NAME)))
         gui = subprocess.Popen([str(GUI), "--config", str(s.cfg)], env=dict(os.environ),
                                stdout=open(s.tmp / "gui.log", "w"), stderr=subprocess.STDOUT)
-        app = atspi.app()
+        app = atspi.app(pid=gui.pid)
         time.sleep(1.0)
 
         def the_lists():
@@ -115,10 +115,11 @@ def main():
         check("editor offers inherited/own/off", atspi.find(app, "toggle button", name_is="off") is not None)
         screenshot("gesture-selected")
         atspi.click(atspi.find(app, "toggle button", name_is="off"))
-        atspi.click(atspi.find_all(app, "button", name_is="Apply")[-1])
-        check("override set to off", gestures()["Swipe right"].get("override", {}).get("Zen") == "off",
+        check("override set to off, without an Apply", gestures()["Swipe right"].get("override", {}).get("Zen") == "off",
               str(gestures()["Swipe right"]))
         check("comments survive", s.cfg.read_text().startswith("# test config"))
+        check("the daemon's reload is reported",
+              wait_for(lambda: any("restroke reloaded" in t for t in atspi.texts(app)), 5), str(atspi.texts(app)[-5:]))
 
         # Undo restores the file.
         atspi.click(atspi.find(app, "button", name_is="Undo"))
@@ -129,10 +130,18 @@ def main():
         atspi.select_row(tree, "Global")
         atspi.click(atspi.find(app, "button", name_is="+ Gesture"))
         check("new gesture created", "New gesture" in gestures())
+        check("listed as having no action yet", "no action yet" in atspi.texts(app))
         name_entry = next(n for n in atspi.entries(app) if atspi.text_of(n) == "New gesture")
         atspi.set_text(name_entry, "Test gesture")
-        atspi.click(atspi.find_all(app, "button", name_is="Apply")[-1])
-        check("renamed via the editor", "Test gesture" in gestures(), str(list(gestures())))
+        check("renamed as you type", wait_for(lambda: "Test gesture" in gestures(), 3), str(list(gestures())))
+        # Giving it an action (a command is offered) enables it.
+        check("a command is offered", any(atspi.name(n) == "Command" for n in atspi.find_all(app, "combo box")))
+        value_entry = next(n for n in atspi.entries(app) if atspi.text_of(n) == "")
+        atspi.set_text(value_entry, "true")
+        check("the action is saved and enables the gesture",
+              wait_for(lambda: gestures()["Test gesture"].get("command") == "true"
+                       and gestures()["Test gesture"].get("enabled", True), 3),
+              str(gestures().get("Test gesture")))
         atspi.click(atspi.find(app, "button", name_is="+ Record shape"))
         time.sleep(0.5)
         draw_right(ui)
@@ -145,7 +154,8 @@ def main():
         atspi.select_row(tree, "Browsers")
         group_entry = next(n for n in atspi.entries(app) if atspi.text_of(n) == "Browsers")
         atspi.set_text(group_entry, "Web")
-        atspi.click(atspi.find_all(app, "button", name_is="Apply")[0])
+        check("group renamed as you type", wait_for(lambda: cfg()["group"][0]["name"] == "Web", 3))
+        time.sleep(0.5)
         c = cfg()
         check("group renamed with its references",
               c["group"][0]["name"] == "Web" and c["app"][0]["group"] == "Web" and gestures()["Reload"]["in"] == "Web",
@@ -185,9 +195,8 @@ def main():
         spins = atspi.find_all(app, "spin button")
         score = next(n for n in spins if abs(Atspi.Value.get_current_value(n) - 0.7) < 1e-6)
         Atspi.Value.set_current_value(score, 0.8)
-        time.sleep(0.2)
-        atspi.click(atspi.find_all(app, "button", name_is="Apply")[-1])
-        check("settings are saved", abs(cfg().get("settings", {}).get("min_score", 0) - 0.8) < 1e-9,
+        check("settings are saved, without an Apply",
+              wait_for(lambda: abs(cfg().get("settings", {}).get("min_score", 0) - 0.8) < 1e-9, 3),
               str(cfg().get("settings")))
         check("only the changed setting is written", "start_distance" not in cfg().get("settings", {}), str(cfg().get("settings")))
         screenshot("settings-tab")

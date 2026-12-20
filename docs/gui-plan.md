@@ -6,6 +6,8 @@ Status: implemented (all four steps). Differences from the plan:
   than drag and drop.
 - Pick window fills in the window class; a title rule can be added by hand
   (the picked title is shown as a hint).
+- The gesture editor offers a command field for a gesture without an action;
+  "None" in the action types removes the action.
 
 ## Goals
 
@@ -137,10 +139,20 @@ import (appended after a backup, as on the command line).
 
 ### Saving
 
-Changes are saved immediately (there's no separate Save step), each as a
-validated write followed by a daemon reload. The GUI keeps the previous file
-contents of each change in memory, so **Undo** can step back through the
-session's changes.
+Changes are saved immediately (there's no separate Save or Apply step),
+each as a validated write followed by a daemon reload, whose result is
+shown ("restroke reloaded", not running, or the error). Choices (drop-downs,
+check boxes, toggles) are saved when changed; text fields on Enter, when
+focus leaves them, or after a short pause in typing, so a panel is never
+rebuilt under the cursor. An invalid value (an empty name, a bad key name)
+is reported and not written. The GUI keeps the previous file contents of
+each change in memory, so **Undo** can step back through the session's
+changes; edits of one field in a row form one step.
+
+A gesture without an action has to be disabled. Giving it an action enables
+it, so a new gesture works as soon as it has a name, an action and a shape.
+
+Edits of the file from outside the GUI are passed on to the daemon too.
 
 ## Order of work
 

@@ -17,13 +17,15 @@ from gi.repository import Atspi  # noqa: E402
 Atspi.init()
 
 
-def app(name="restroke-gui", timeout=10.0):
+def app(name="restroke-gui", timeout=10.0, pid=None):
+    """The app called `name`; with `pid`, only that process's (another
+    instance, e.g. the user's own, may be running too)."""
     end = time.time() + timeout
     while time.time() < end:
         d = Atspi.get_desktop(0)
         for i in range(d.get_child_count()):
             a = d.get_child_at_index(i)
-            if a is not None and a.get_name() == name:
+            if a is not None and a.get_name() == name and (pid is None or a.get_process_id() == pid):
                 return a
         time.sleep(0.2)
     raise RuntimeError(f"{name} did not appear on the accessibility bus")

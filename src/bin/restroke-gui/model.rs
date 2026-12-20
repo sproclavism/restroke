@@ -2,11 +2,15 @@
 //! for changes, and the undo history.
 
 use std::path::PathBuf;
+use std::time::{Duration, Instant};
 
 use anyhow::Result;
 use restroke::config::Config;
 use restroke::config_edit::Editor;
 use restroke::scopes::ScopeId;
+
+/// Edits of the same field within this time form one undo step.
+const MERGE_WINDOW: Duration = Duration::from_secs(10);
 
 /// What's selected in the tree.
 #[derive(Clone, Debug, PartialEq)]
@@ -25,6 +29,9 @@ pub struct Model {
     pub error: Option<String>,
     /// File contents before each change of this session.
     pub undo: Vec<String>,
+    /// The key and time of the last change, so that a series of edits of
+    /// one field (saved while typing) is a single undo step.
+    last_change: Option<(String, Instant)>,
     pub sel: Sel,
     pub gesture: Option<usize>,
     pub collapsed: std::collections::HashSet<String>,
@@ -40,6 +47,7 @@ impl Model {
             config: None,
             error: None,
             undo: Vec::new(),
+            last_change: None,
             sel: Sel::Global,
             gesture: None,
             collapsed: Default::default(),
@@ -83,18 +91,33 @@ impl Model {
             return false;
         }
         self.set_text(text);
+        self.last_change = None;
         true
     }
 
-    /// Applies a change: on a copy of the editor, written only if valid.
-    pub fn apply(&mut self, change: impl FnOnce(&mut Editor) -> Result<()>) -> Result<()> {
+    /// Applies a change: on a copy of the editor, written only if valid. A
+    /// change with the same `merge` key as the previous one, shortly after
+    /// it, joins its undo step.
+    pub fn apply_merging(
+        &mut self,
+        merge: Option<&str>,
+        change: impl FnOnce(&mut Editor) -> Result<()>,
+    ) -> Result<()> {
         if self.config.is_none() {
             anyhow::bail!("the config file has an error; fix it first");
         }
         let mut editor = self.editor.clone();
         change(&mut editor)?;
         let config = editor.save(&self.path)?;
-        self.undo.push(std::mem::replace(&mut self.text, editor.text()));
+        let prev = std::mem::replace(&mut self.text, editor.text());
+        let joins = matches!(
+            (&self.last_change, merge),
+            (Some((k, t)), Some(m)) if k == m && t.elapsed() < MERGE_WINDOW && !self.undo.is_empty()
+        );
+        if !joins {
+            self.undo.push(prev);
+        }
+        self.last_change = merge.map(|m| (m.to_string(), Instant::now()));
         self.editor = editor;
         self.config = Some(config);
         Ok(())
@@ -111,6 +134,7 @@ impl Model {
         let (backup, _) = restroke::import::import_into(json, &self.path, &stamp)?;
         let text = std::fs::read_to_string(&self.path)?;
         self.undo.push(prev);
+        self.last_change = None;
         self.set_text(text);
         Ok(backup)
     }
@@ -121,6 +145,7 @@ impl Model {
             return Ok(());
         };
         std::fs::write(&self.path, &prev)?;
+        self.last_change = None;
         self.set_text(prev);
         Ok(())
     }

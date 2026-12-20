@@ -8,6 +8,18 @@ it's declared stable).
 
 ## [Unreleased]
 
+### Changed
+
+- The settings window saves as you edit: there are no Apply buttons any
+  more. Choices are saved at once, text fields on Enter, when you leave them
+  or after a short pause in typing. Typing in one field is one Undo step.
+- Giving a gesture without an action (e.g. a new one) an action enables it;
+  the Enabled box is unavailable while it has none. Such gestures are listed
+  as "no action yet", and the editor offers a command field for them.
+- The settings window says whether restroke reloaded each change (or isn't
+  running, or couldn't reload), and passes edits made to the config file
+  outside the window on to restroke as well.
+
 ## [0.1.1]
 
 ### Added

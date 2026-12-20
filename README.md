@@ -147,11 +147,13 @@ restroke-gui
 ```
 
 The config file stays the source of truth: every change is written to it
-right away (comments and formatting are kept), but only if the result is a
-valid config, and the daemon is told to reload. **Undo** steps back through
-the session's changes, and edits made to the file by hand while the window is
-open are picked up. The window works without the daemon; recording shapes and
-the Test tab need `restroke run`.
+right away, as you edit (there's no Apply button; comments and formatting
+are kept), but only if the result is a valid config, and the daemon is told
+to reload. **Undo** steps back through the session's changes, and edits made
+to the file by hand while the window is open are picked up (and passed on to
+the daemon). A new gesture is enabled as soon as it has an action. The
+window works without the daemon; recording shapes and the Test tab need
+`restroke run`.
 
 ## Recording gestures
 
