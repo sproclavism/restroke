@@ -8,6 +8,8 @@ it's declared stable).
 
 ## [Unreleased]
 
+## [0.2.0]
+
 ### Changed
 
 - The settings window saves as you edit: there are no Apply buttons any
@@ -60,6 +62,7 @@ First public release (alpha).
 - udev rules granting access to mice (and optionally touchpads) without the
   `input` group.
 
-[Unreleased]: https://github.com/sproclavism/restroke/compare/v0.1.1...HEAD
+[Unreleased]: https://github.com/sproclavism/restroke/compare/v0.2.0...HEAD
+[0.2.0]: https://github.com/sproclavism/restroke/compare/v0.1.1...v0.2.0
 [0.1.1]: https://github.com/sproclavism/restroke/compare/v0.1.0...v0.1.1
 [0.1.0]: https://github.com/sproclavism/restroke/releases/tag/v0.1.0
